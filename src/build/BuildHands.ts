@@ -25,6 +25,17 @@ export interface Selection {
   b: P3 | null
 }
 
+/** Which cells of the selected box a fill puts its block in. */
+export type FillShape = 'fill' | 'walls' | 'box' | 'floor' | 'ceiling'
+
+export interface FillSpec {
+  /** Block id, e.g. "oak_planks". */
+  block: string
+  shape: FillShape
+  /** Only where this block is now (replace). */
+  replace?: string
+}
+
 export interface BuildHands {
   /** The site being shown, kept current from the body's status updates. */
   readonly site: Site | null
@@ -35,6 +46,8 @@ export interface BuildHands {
   clearSelection(): Promise<void>
   /** Show a site that should be all air between two corners: clearing an area is building that. */
   clearArea(a: P3, b: P3): Promise<Site>
+  /** Show a site that puts one block in part of the box between two corners: fill, walls, box, floor, ceiling, replace. */
+  fillArea(a: P3, b: P3, spec: FillSpec): Promise<Site>
   listSchematics(): Promise<{ dir: string; files: SchematicFile[] }>
   loadSchematic(name: string): Promise<SchematicInfo>
   /** Show the schematic at this placement (replacing any other site). */

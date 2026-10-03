@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { BuildCommands } from '../src/build/BuildCommands.ts'
+import { blockName, BuildCommands } from '../src/build/BuildCommands.ts'
 import type { BuildHands, SchematicFile } from '../src/build/BuildHands.ts'
 import { cardinal, CellStatus, decodeSite, inFront, moved, type PaletteEntry, PaletteFlag, type Placement, Site, turned, turnedSize } from '../src/build/Site.ts'
 
@@ -130,6 +130,9 @@ class FakeHands implements BuildHands {
   async clearArea(): Promise<Site> {
     throw new Error('not here')
   }
+  async fillArea(): Promise<Site> {
+    throw new Error('not here')
+  }
   async placeOptions() {
     return []
   }
@@ -213,5 +216,28 @@ describe('/chimera build', () => {
     expect(await cmd.handle('build cancel')).toMatch(/Nothing was torn down/)
     expect(hands.site).toBeNull()
     expect(await cmd.handle('build cancel')).toMatch(/no build to cancel/)
+  })
+})
+
+describe('/chimera fill and friends', () => {
+  it('reads block names the way people type them', () => {
+    const known = (n: string) => ['oak_planks', 'stone_bricks', 'glass', 'iron_block', 'oak_stairs', 'cobblestone'].includes(n)
+    expect(blockName('oak_plank', known)).toBe('oak_planks')
+    expect(blockName('Stone Brick', known)).toBe('stone_bricks')
+    expect(blockName('minecraft:glass', known)).toBe('glass')
+    expect(blockName('iron', known)).toBe('iron_block')
+    expect(blockName('oak stair', known)).toBe('oak_stairs')
+    expect(blockName('cobble stone', known)).toBe('cobblestone')
+    expect(blockName('copper grate', known)).toBe('copper_grate') // not known here: the mod decides
+  })
+
+  it('takes fill, walls, box, floor, ceiling and replace, on the marked area', async () => {
+    for (const t of ['fill stone', 'walls oak planks', 'box glass', 'hollow glass', 'floor dirt', 'ceiling glass', 'roof glass', 'replace dirt with stone']) {
+      expect(BuildCommands.matches(t), t).toBe(true)
+    }
+    expect(BuildCommands.matches('fillet')).toBe(false)
+    const { cmd } = commands()
+    expect(await cmd.handle('fill stone')).toMatch(/^Mark the area first/)
+    expect(await cmd.handle('fill cancel')).toBe('Not filling anything.')
   })
 })

@@ -1,4 +1,4 @@
-import type { BuildHands } from './BuildHands.ts'
+import type { BuildHands, FillShape, FillSpec } from './BuildHands.ts'
 import { cardinal, CellStatus, inFront, moved, type Placement, type Site, turned } from './Site.ts'
 
 export interface BuildCommandContext {
@@ -16,6 +16,8 @@ export interface BuildCommandContext {
   stop?(): void
   /** Start digging out a cleared area's site (`all`: player-made blocks too); returns what to tell the player. */
   clear?(site: Site, all: boolean): string
+  /** What the player typed as a block id the game knows ("oak plank" -> "oak_planks"). */
+  blockName?(text: string): string
 }
 
 const USAGE = [
@@ -36,7 +38,7 @@ export class BuildCommands {
   constructor(private readonly ctx: BuildCommandContext) {}
 
   static matches(text: string): boolean {
-    return /^\s*(build|clear|pos1|pos2|deselect|selection)(\s|$)/i.test(text) || DIG_OUT.test(text)
+    return /^\s*(build|clear|pos1|pos2|deselect|selection)(\s|$)/i.test(text) || FILL.test(text) || DIG_OUT.test(text)
   }
 
   get site(): Site | null {
@@ -129,16 +131,70 @@ export class BuildCommands {
       if (!a || !b) return [`One corner so far: ${fmt((a ?? b)!)}. Mark the other one.`]
       return [`Selected ${fmt(a)} to ${fmt(b)}: ${size(a, b)}.`]
     }
+    if (FILL.test(t)) return this.fill(t)
     if (/^clear\s+(cancel|stop)\b/i.test(t)) {
       if (!this.site?.clearing) return ['Not clearing anything.']
       this.ctx.stop?.()
       await hands.clearSite()
       return ['Stopped clearing. What is dug out stays dug out.']
     }
-    if (!a || !b) return ['Mark the area first: hold a stick, left-click one corner and right-click the opposite one (or stand on each corner and say /chimera pos1, /chimera pos2).']
+    if (!a || !b) return [MARK_FIRST]
     const site = await hands.clearArea(a, b)
     if (!this.ctx.clear) return ['Clearing needs the brain to be running jobs.']
     return [this.ctx.clear(site, /\ball\b/i.test(t))]
+  }
+
+  /**
+   * fill <block>, walls <block>, box <block>, floor <block>, ceiling <block>,
+   * replace <old> with <new>: one block in (part of) the selected box, placed
+   * from the inventory like any build. What is in the way is dug out if it is
+   * natural ground; anything someone built stays.
+   */
+  private async fill(t: string): Promise<string[]> {
+    const { hands } = this.ctx
+    const [verb, ...rest] = t.trim().split(/\s+/)
+    const word = verb.toLowerCase()
+    if (/^(cancel|stop)$/i.test(rest.join(' '))) {
+      if (this.site?.format !== 'fill') return ['Not filling anything.']
+      this.ctx.stop?.()
+      await hands.clearSite()
+      return ['Stopped filling. What is placed stays placed.']
+    }
+    const { a, b } = hands.selection
+    if (!a || !b) return [MARK_FIRST]
+    const block = (s: string) => this.ctx.blockName?.(s) ?? s.trim().toLowerCase().replace(/\s+/g, '_')
+    let spec: FillSpec
+    if (word === 'replace') {
+      const text = rest.join(' ')
+      const parts = /\swith\s/i.test(` ${text} `) ? text.split(/\s+with\s+/i) : rest.length === 2 ? rest : []
+      if (parts.length !== 2 || !parts[0] || !parts[1]) return ['Say which block to replace with which: /chimera replace dirt with stone.']
+      spec = { block: block(parts[1]), shape: 'fill', replace: block(parts[0]) }
+    } else {
+      if (rest.length === 0) return [`Say which block: /chimera ${word} oak planks.`]
+      const shape: FillShape = word === 'hollow' ? 'box' : word === 'roof' ? 'ceiling' : (word as FillShape)
+      spec = { block: block(rest.join(' ')), shape }
+    }
+    let site: Site
+    try {
+      site = await hands.fillArea(a, b, spec)
+    } catch (err) {
+      const why = String((err as Error).message ?? err).replace(/^buildSite: /, '')
+      return [`${why.charAt(0).toUpperCase()}${why.slice(1)}.`]
+    }
+    if (!this.ctx.start) return ['Filling needs the brain to be running jobs.']
+    this.ctx.start(site)
+    const { done, total } = site.progress()
+    const left = total - done
+    const lines = [`${site.file.charAt(0).toUpperCase()}${site.file.slice(1)}: ${site.sx} × ${site.sy} × ${site.sz}, ${left} block${left === 1 ? '' : 's'} to place.`]
+    const [need] = [...site.needed()]
+    if (left === 0) lines.push('Every block is already in place.')
+    else if (need) {
+      const have = this.ctx.have(need[0])
+      lines.push(have >= need[1] ? `I have ${have}.` : `I have ${have}; bring ${need[1] - have} more (and some dirt or cobblestone for scaffolding). I'll place what I can meanwhile.`)
+    }
+    const way = this.inTheWay(site)
+    if (way) lines.push(way.trim())
+    return lines
   }
 
   /* ------------------------------ commands ------------------------------ */
@@ -257,6 +313,21 @@ export class BuildCommands {
 
 /** "dig it out", "dig this all out": the same as clear. */
 const DIG_OUT = /^\s*dig (it|this|that|the area|everything)( all)? out\b/i
+/** The commands that put a block in the selected area. */
+const FILL = /^\s*(fill|walls|box|hollow|floor|ceiling|roof|replace)(\s|$)/i
+const MARK_FIRST = 'Mark the area first: hold a stick, left-click one corner and right-click the opposite one (or stand on each corner and say /chimera pos1, /chimera pos2).'
+
+/**
+ * What the player typed ("Oak Plank", "minecraft:oak_planks", "stone brick")
+ * as a block id the game knows, if one fits; otherwise the cleaned-up text,
+ * for the mod (which knows the newest blocks) to judge.
+ */
+export function blockName(text: string, known: (name: string) => boolean): string {
+  const n = text.trim().toLowerCase().replace(/^minecraft:/, '').replace(/[\s-]+/g, '_')
+  const tries = [n, `${n}s`, n.replace(/s$/, ''), n.replace(/es$/, ''), n.replace(/ies$/, 'y'), `${n}_block`, n.replace(/_/g, '')]
+  for (const t of tries) if (known(t)) return t
+  return n
+}
 
 function fmt(p: { x: number; y: number; z: number }): string {
   return `${p.x} ${p.y} ${p.z}`

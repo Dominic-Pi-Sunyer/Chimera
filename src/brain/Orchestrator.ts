@@ -1,7 +1,7 @@
 import { Vec3 } from 'vec3'
 import type { BotBody } from '../actuators/ActionDispatcher.ts'
 import { freeSlots, junkToToss, type Reserved } from '../actuators/Inventory.ts'
-import { amounts, BuildCommands } from '../build/BuildCommands.ts'
+import { amounts, blockName, BuildCommands } from '../build/BuildCommands.ts'
 import type { BuildHands } from '../build/BuildHands.ts'
 import { BuildJob } from '../build/BuildJob.ts'
 import { BuildPlanner } from '../build/BuildPlanner.ts'
@@ -145,6 +145,8 @@ export class Orchestrator {
   /** Targets the surface walk could not reach: excavate to them directly next time. */
   private readonly walkFailed = new Set<string>()
   private hop: { key: string; best: number; stale: number } | null = null
+  /** The player being fought on the player's say-so (/chimera pvp <name>). */
+  private duel: string | null = null
   private advising = false
   /** The planner advised exploring: the next gather step wanders instead of searching. */
   private forceExplore = false
@@ -195,6 +197,7 @@ export class Orchestrator {
           start: (site) => this.startBuild(site),
           stop: () => this.stopBuild('Build stopped.'),
           clear: (site, all) => this.startClear(site, all),
+          blockName: (text) => blockName(text, (n) => n !== 'air' && !!bot.registry.blocksByName[n]),
         })
       : null
     bb.bus.on('TASK_COMPLETE', (e) => this.onComplete(e))
@@ -205,6 +208,7 @@ export class Orchestrator {
   /** Free-text instruction from a player. Resolves to the reply that was sent. */
   async instruct(text: string, from = 'player'): Promise<string> {
     this.bb.info(`instruction from ${from}: ${text}`)
+    if (/^\s*pvp(\s|$)/i.test(text)) return this.pvp(text.trim().replace(/^pvp\s*/i, ''))
     if (BuildCommands.matches(text)) {
       // schematic commands take file names literally and answer at once: no planner
       if (this.build) return this.build.handle(text)
@@ -217,6 +221,7 @@ export class Orchestrator {
       case 'stop':
         this.goals = []
         this.directive = null
+        this.duel = null
         this.stopBuild('')
         this.designator.cancelAll(`stop from ${from}`)
         this.inflight = null
@@ -424,6 +429,14 @@ export class Orchestrator {
     this.bb.info(`ORC <- ${e.mode} [${e.taskId}] ${e.reason}${e.detail?.error ? `: ${e.detail.error}` : ''}`)
     const dropped = e.detail?.dropped as string[] | undefined
     if (dropped?.length) this.say(`My inventory was full, so I dropped ${dropped.join(' and ')} to make room.`)
+    if (this.duel && cur.req.mode === Mode.COMBAT) {
+      const name = this.duel
+      this.duel = null
+      if (e.reason === 'TARGET_NEUTRALIZED') this.say(`I won the fight with ${name}.`)
+      else if (e.reason === 'FLED') this.say(`I'm low on health with nothing left to eat, so I backed out of the fight with ${name}.`)
+      else if (e.reason === 'TARGET_LOST') this.say(`${name} got away (out of sight, or more than 32 blocks off).`)
+      return
+    }
     if (cur.build) {
       this.buildJob?.done(e)
       if (e.reason === 'CHUNK_EDGE_REACHED' || e.mode === Mode.CONSTRUCTION) return
@@ -456,6 +469,38 @@ export class Orchestrator {
     if (failed && cur.prospect) this.prospectHeading += Math.PI / 2 // blocked (lava, bedrock...): try another direction
     if (failed && e.reason !== 'CANCELLED') this.markFailed(cur, String(e.detail?.error ?? e.detail?.why ?? e.reason))
     else if (!failed && cur.goal) cur.goal.failures = 0
+  }
+
+  /**
+   * /chimera pvp <player>: fight a player named here (it never picks a fight
+   * with a player by itself); /chimera pvp off ends it. It fights as the
+   * player's own character, so it is the player fighting them.
+   */
+  private pvp(arg: string): string {
+    const reply = (m: string) => {
+      this.say(m)
+      return m
+    }
+    if (!arg) return reply('/chimera pvp <player> fights them as you; /chimera pvp off stops. While working for you, it also fights back when a player hits it.')
+    if (/^(off|stop|cancel|end)$/i.test(arg)) {
+      if (!this.duel) return reply('Not fighting anyone.')
+      this.duel = null
+      this.designator.cancelAll('fight stopped')
+      this.inflight = null
+      return reply('Stopped fighting.')
+    }
+    const me = this.bot.username
+    const names = Object.keys(this.bot.players ?? {}).filter((n) => n !== me && this.bot.players[n]?.entity)
+    const want = arg.toLowerCase()
+    const starts = names.filter((n) => n.toLowerCase().startsWith(want))
+    const name = names.find((n) => n.toLowerCase() === want) ?? (starts.length === 1 ? starts[0] : undefined)
+    if (!name) return reply(starts.length > 1 ? `Which one: ${starts.join(', ')}?` : `I can't see ${arg} nearby.`)
+    const target = this.bot.players[name].entity!
+    this.designator.cancelAll(`fight with ${name}`)
+    this.inflight = null
+    this.duel = name
+    this.issueRequest({ mode: Mode.COMBAT, payload: { targetId: target.id, cause: 'duel' } satisfies CombatPayload, cause: `fight ${name}` }, null)
+    return reply(`Fighting ${name}. /chimera pvp off stops it.`)
   }
 
   /** Is the current chunk-by-chunk walk still closing the distance? */
@@ -789,7 +834,8 @@ export class Orchestrator {
     if (!this.buildHands || !this.world) return "This body can't build."
     if (this.buildJob && !this.buildJob.finished && this.buildJob.gen === site.gen) return `Already building ${site.file}.`
     this.buildJob?.stop('')
-    const planner = new BuildPlanner({ voxels: this.world.voxels, classifier: this.world.classifier, have: (item) => this.resolver.count(item) })
+    // a fill leaves what someone built alone (and says so at the end); a schematic stops for it
+    const planner = new BuildPlanner({ voxels: this.world.voxels, classifier: this.world.classifier, have: (item) => this.resolver.count(item), skipForeign: site.format === 'fill' })
     this.buildJob = new BuildJob({ hands: this.buildHands, planner, bot: this.bot, bb: this.bb, say: (m) => m && this.say(m), wake: () => (this.wake = true) }, site)
     this.paused = false
     this.wake = true

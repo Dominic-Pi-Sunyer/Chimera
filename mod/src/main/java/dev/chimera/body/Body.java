@@ -37,6 +37,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
 import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
@@ -83,7 +84,7 @@ public final class Body {
 
 	private static final int PORT = Integer.getInteger("chimera.port", 25599);
 	/** Bumped whenever a message changes shape; the brain refuses a mod it does not speak. */
-	private static final int PROTOCOL = 8;
+	private static final int PROTOCOL = 9;
 	private static final int TOGGLE_KEY = InputConstants.KEY_K;
 	private static final float MAX_YAW_STEP = 45f;
 	private static final float MAX_PITCH_STEP = 30f;
@@ -648,6 +649,8 @@ public final class Body {
 				chat(mc, "/chimera <order>  e.g. /chimera mine me 15 diamonds and make a chestplate and helmet");
 				chat(mc, "/chimera build <schematic> builds from a file in your schematics folder (/chimera build list).");
 				chat(mc, "Hold a stick: left-click and right-click two corners, then /chimera clear digs out the area.");
+				chat(mc, "Or fill it: /chimera fill <block> | walls <block> | box <block> | floor <block> | replace <old> with <new>.");
+				chat(mc, "/chimera pvp <player> duels them; /chimera pvp off stops.");
 				chat(mc, "/chimera status | stop | pause | resume | overlay.  Moving or pressing K also pauses it.");
 				chat(mc, link != null && link.connected() ? "Brain: connected." : "Brain: not running (start it with pnpm start:mod in the minebot folder).");
 			}
@@ -664,7 +667,8 @@ public final class Body {
 				}
 				// looking at things (status, the build ghost and its materials) does not take the controls back
 				String lower = rest.toLowerCase(Locale.ROOT);
-				boolean looking = lower.equals("stop") || lower.equals("status") || lower.matches("(pos1|pos2|deselect|selection)\\b.*") || lower.matches("clear\\s+(cancel|stop)\\b.*")
+				boolean looking = lower.equals("stop") || lower.equals("status") || lower.matches("(pos1|pos2|deselect|selection)\\b.*") || lower.matches("(clear|fill)\\s+(cancel|stop)\\b.*")
+					|| lower.matches("pvp(\\s+(off|stop|cancel|end))?\\s*")
 					|| (lower.matches("build(\\s.*)?") && !lower.matches("build\\s+(go|start|resume)\\b.*"));
 				if (!enabled && !looking) setEnabled(mc, true, "new order");
 				JsonObject o = event("order");
@@ -794,7 +798,8 @@ public final class Body {
 			return;
 		}
 		if (m.has("area")) {
-			clearingSite(mc, id, m.getAsJsonArray("area"));
+			if (m.has("fill")) fillSite(mc, id, m);
+			else clearingSite(mc, id, m.getAsJsonArray("area"));
 			return;
 		}
 		JsonArray o = m.getAsJsonArray("origin");
@@ -838,6 +843,95 @@ public final class Body {
 		JsonObject r = response(id, true, null);
 		r.add("site", site.describe());
 		replies.add(r);
+	}
+
+	/**
+	 * A site that puts one block in part of the area between two corners: every
+	 * cell (fill), the four sides (walls), all six faces (box), the bottom or top
+	 * layer (floor, ceiling), or only where `replace` is now.
+	 */
+	private void fillSite(Minecraft mc, String id, JsonObject m) {
+		ClientLevel level = mc.level;
+		if (level == null) {
+			reply(id, false, "not in a world");
+			return;
+		}
+		Block block = blockNamed(str(m, "fill"));
+		if (block == null || block.defaultBlockState().isAir()) {
+			reply(id, false, "there is no block called " + str(m, "fill"));
+			return;
+		}
+		if (block.asItem() == Items.AIR) {
+			reply(id, false, str(m, "fill") + " can't be placed by hand");
+			return;
+		}
+		Block replace = m.has("replace") ? blockNamed(str(m, "replace")) : null;
+		if (m.has("replace") && replace == null) {
+			reply(id, false, "there is no block called " + str(m, "replace"));
+			return;
+		}
+		JsonArray area = m.getAsJsonArray("area");
+		BlockPos lo = new BlockPos(Math.min(area.get(0).getAsInt(), area.get(3).getAsInt()), Math.min(area.get(1).getAsInt(), area.get(4).getAsInt()), Math.min(area.get(2).getAsInt(), area.get(5).getAsInt()));
+		int sx = Math.abs(area.get(0).getAsInt() - area.get(3).getAsInt()) + 1;
+		int sy = Math.abs(area.get(1).getAsInt() - area.get(4).getAsInt()) + 1;
+		int sz = Math.abs(area.get(2).getAsInt() - area.get(5).getAsInt()) + 1;
+		long volume = (long) sx * sy * sz;
+		if (volume > MAX_CLEAR) {
+			reply(id, false, String.format(Locale.ROOT, "that area is %d x %d x %d = %d blocks; I can fill at most %d at a time", sx, sy, sz, volume, MAX_CLEAR));
+			return;
+		}
+		String shape = m.has("shape") ? str(m, "shape") : "fill";
+		short[] cells = new short[sx * sy * sz];
+		int blocks = 0;
+		for (int y = 0; y < sy; y++)
+			for (int z = 0; z < sz; z++)
+				for (int x = 0; x < sx; x++) {
+					boolean side = x == 0 || z == 0 || x == sx - 1 || z == sz - 1;
+					boolean in = switch (shape) {
+						case "walls" -> side;
+						case "box" -> side || y == 0 || y == sy - 1;
+						case "floor" -> y == 0;
+						case "ceiling" -> y == sy - 1;
+						default -> true;
+					};
+					if (in && replace != null) in = level.getBlockState(lo.offset(x, y, z)).is(replace);
+					if (!in) continue;
+					cells[(y * sz + z) * sx + x] = 1;
+					blocks++;
+				}
+		if (blocks == 0) {
+			reply(id, false, replace != null ? "there is no " + str(m, "replace") + " in that area" : "nothing to fill");
+			return;
+		}
+		String name = BuiltInRegistries.BLOCK.getKey(block).getPath().replace('_', ' ');
+		String label = replace != null ? "replacing " + BuiltInRegistries.BLOCK.getKey(replace).getPath().replace('_', ' ') + " with " + name : shape + " of " + name;
+		Schematics.Schematic s = new Schematics.Schematic(label, "fill", sx, sy, sz, new BlockState[] { null, block.defaultBlockState() }, new String[] { null, null }, cells, blocks);
+		site = new BuildSite(s, ++siteGen, worldKey, level.dimension().identifier().toString(), lo.getX(), lo.getY(), lo.getZ(), 0, false);
+		site.refreshAll(level, true);
+		site.takeChanges();
+		JsonObject r = response(id, true, null);
+		r.add("site", site.describe());
+		replies.add(r);
+	}
+
+	/** A block by its id ("oak_planks", "minecraft:oak_planks"), or null. */
+	private static Block blockNamed(String name) {
+		Identifier key = name == null ? null : Identifier.tryParse(name);
+		return key == null ? null : BuiltInRegistries.BLOCK.getOptional(key).orElse(null);
+	}
+
+	/** The game tells the client who hit whom: pass on hits to this player, so the brain can fight back. */
+	public void onDamage(ClientboundDamageEventPacket packet) {
+		Minecraft mc = Minecraft.getInstance();
+		if (!mc.isSameThread()) {
+			mc.execute(() -> onDamage(packet));
+			return;
+		}
+		if (mc.player == null || packet.entityId() != mc.player.getId() || link == null || !link.connected()) return;
+		JsonObject e = event("hurt");
+		e.addProperty("by", packet.sourceCauseId());
+		e.addProperty("direct", packet.sourceDirectId());
+		link.send(e);
 	}
 
 	/* ------------------------------ the selection stick ------------------------------ */

@@ -105,7 +105,8 @@ export class BuildJob {
         return null
       case 'done': {
         const left = [...this.ctx.planner.leftAlone()]
-        const leftNote = left.length ? ` Left alone: ${amounts(left)} (placed by someone, or next to lava; /chimera clear all digs out what's safe to).` : ''
+        const hint = site.format === 'fill' ? '' : "; /chimera clear all digs out what's safe to"
+        const leftNote = left.length ? ` Left alone: ${amounts(left)} (placed by someone, or next to lava${hint}).` : ''
         if (site.clearing) {
           // what is still there is what it left alone
           const dug = this.toClear - site.counts()[CellStatus.CLEAR]

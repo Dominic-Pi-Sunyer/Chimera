@@ -5,7 +5,7 @@ import { MovementController } from './actuators/MovementController.ts'
 import type { AgentContext } from './AgentContext.ts'
 import type { BuildHands } from './build/BuildHands.ts'
 import { Blackboard, Mode } from './brain/Blackboard.ts'
-import { DEFAULT_THREAT_POLICY, ModeDesignator, type ThreatPolicy } from './brain/ModeDesignator.ts'
+import { type CombatPayload, DEFAULT_THREAT_POLICY, ModeDesignator, type ThreatPolicy } from './brain/ModeDesignator.ts'
 import { Orchestrator } from './brain/Orchestrator.ts'
 import { PreyGuard } from './brain/PreyGuard.ts'
 import type { InstructionPlanner } from './brain/planners/InstructionPlanner.ts'
@@ -81,6 +81,8 @@ export class Agent implements AgentContext {
   private readonly deadIds = new Set<number>()
   private readonly listeners: Array<[string, (...args: any[]) => void]> = []
   private running = false
+  private readonly fightsBack: boolean
+  private readonly say: (msg: string) => void
 
   constructor(
     readonly bot: BotBody,
@@ -99,6 +101,8 @@ export class Agent implements AgentContext {
     this.excavation = new ExcavationMode(this)
     this.construction = new ConstructionMode(this, () => opts.build ?? null)
     const policy = { ...(opts.threatPolicy ?? DEFAULT_THREAT_POLICY), enabled: opts.combat !== false, idleDefense: !opts.sharedBody }
+    this.fightsBack = opts.combat !== false
+    this.say = opts.say ?? ((m) => this.bb.info(m))
     this.combat = new CombatEngine({
       bot,
       dispatcher: this.dispatcher,
@@ -107,6 +111,10 @@ export class Agent implements AgentContext {
       policy,
       hazards: () => this.hazards(),
       canJump: () => this.canJump(),
+      los: (to, height) => {
+        const e = this.bot.entity.position
+        return hasLineOfSight(this.voxels, this.classifier, { x: e.x, y: e.y + EYE_HEIGHT, z: e.z }, { x: to.x, y: to.y + height * 0.6, z: to.z })
+      },
     })
     this.designator = new ModeDesignator(
       this.dispatcher,
@@ -159,6 +167,8 @@ export class Agent implements AgentContext {
       this.bb.error('died')
       this.designator.cancelAll('death')
     })
+    // bodies that know who hit us (the mod, the sim)
+    this.on('hurtBy', (attacker: Entity | null) => this.fightBack(attacker))
     this.on('spawn', () => this.hasher.invalidate())
     this.bb.info(`agent started (version ${this.bot.version})`)
   }
@@ -195,6 +205,20 @@ export class Agent implements AgentContext {
     this.designator.tick()
     this.orc?.tick()
     bb.recordTick((performance.now() - t0) * 1000)
+  }
+
+  /**
+   * A player hit us while we work for the player: fight back. Never while
+   * idle (the player is playing then), never mid-fight, and never anyone
+   * who has not hit first.
+   */
+  private fightBack(attacker: Entity | null): void {
+    const name = (attacker as { username?: string } | null)?.username
+    if (!attacker || attacker.type !== 'player' || !name || attacker.id === this.bot.entity.id || !this.fightsBack) return
+    const mode = this.designator.mode
+    if (mode === Mode.IDLE || mode === Mode.COMBAT || this.orc?.paused) return
+    this.designator.request({ mode: Mode.COMBAT, payload: { targetId: attacker.id, cause: 'defend' } satisfies CombatPayload, cause: `${name} hit me` })
+    this.say(`${name} hit me, so I'm fighting back.`)
   }
 
   /* --------------------------- AgentContext --------------------------- */

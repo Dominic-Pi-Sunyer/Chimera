@@ -30,6 +30,8 @@ export interface MobProfile {
   prey?: boolean
   /** Attacks from range: close the distance at a sprint. */
   ranged?: boolean
+  /** Another player: only ever fought when named (a duel) or after it hit us; backs off to eat when low. */
+  player?: boolean
 }
 
 /**

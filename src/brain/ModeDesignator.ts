@@ -30,7 +30,11 @@ export interface ModeRequest<P = unknown> {
 
 export interface CombatPayload {
   targetId?: number
-  cause: 'hostile' | 'projectile' | 'ordered'
+  /**
+   * hostile / projectile: a reflex. ordered: hunt this animal. duel: fight
+   * this player (/chimera pvp). defend: this player hit us while we worked.
+   */
+  cause: 'hostile' | 'projectile' | 'ordered' | 'duel' | 'defend'
 }
 
 export interface ThreatPolicy {

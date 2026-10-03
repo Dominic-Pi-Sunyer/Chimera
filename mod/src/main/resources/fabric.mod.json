@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "chimera_body",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "name": "Chimera Body",
   "description": "Lets the Chimera agent (a separate local process) drive your own player: it streams nearby blocks, inventory and position to 127.0.0.1 and takes key presses, looks, digging, placing and inventory clicks back. Press a movement key or K to take control back.",
   "authors": ["Chimera"],

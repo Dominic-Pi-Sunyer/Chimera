@@ -32,7 +32,7 @@ Then, in a terminal (PowerShell is fine on Windows):
    ```bash
    pnpm mod:install
    ```
-   This copies `chimera-body-0.8.0.jar` into the `mods` folder of your game folder (below).
+   This copies `chimera-body-0.9.0.jar` into the `mods` folder of your game folder (below).
 3. **Launch the Fabric profile once.** In the launcher, pick the **fabric-loader-…-26.3** installation and press Play. On first start the mod creates its key file at `config/chimera_body/token` in your game folder. To confirm it loaded, look for `[chimera] waiting for the brain on 127.0.0.1:25599` in `logs/latest.log`.
 
 Your game folder is where the launcher keeps the game:
@@ -73,6 +73,8 @@ While it's driving, the action bar says **"Chimera is driving · move or press K
 | `/chimera overlay` | Turns the overlay (below) off or on. `/chimera overlay on` and `off` also work |
 | `/chimera build <name>` | Shows a schematic as a ghost in front of you, with what it takes. See [Building from a schematic](#building-from-a-schematic) |
 | Stick: left-click, right-click | Marks two corners of an area. Then `/chimera clear` digs it out. See [Clearing an area](#clearing-an-area) |
+| `/chimera fill <block>` | Fills the marked area: also `walls`, `box`, `floor`, `ceiling`, `replace <old> with <new>`. See [Filling an area](#filling-an-area) |
+| `/chimera pvp <player>` | Fights that player as you; `/chimera pvp off` stops. See [PvP](#pvp) |
 
 ### The overlay
 
@@ -155,6 +157,35 @@ Notes:
 - **What it picks up:** it keeps what fits in the inventory. The rest stays on the ground.
 - **Size:** up to 50,000 blocks per area, counting air.
 - **Deep holes:** if you mark an area that goes down into the ground, it may finish standing at the bottom of the hole.
+
+## Filling an area
+
+Mark an area with the stick (or `/chimera pos1` and `/chimera pos2`), then:
+
+| Command | What it does |
+|---|---|
+| `/chimera fill <block>` | Every block in the area, e.g. `/chimera fill oak planks` |
+| `/chimera walls <block>` | The four sides only |
+| `/chimera box <block>` | A hollow box: sides, floor and ceiling (`hollow` works too) |
+| `/chimera floor <block>`, `/chimera ceiling <block>` | The bottom or top layer |
+| `/chimera replace <old> with <new>` | Only where the old block is now, e.g. `/chimera replace dirt with grass block` |
+| `/chimera fill cancel` | Stops. What's placed stays |
+
+- **Survival, like building:** it places blocks from your inventory, pillars up on scaffolding for high parts, and tells you what's missing when it runs out.
+- **What's already there:** natural ground in the way (dirt, stone, grass...) is dug out and replaced. Anything someone built is left alone and listed at the end.
+- **Block names** work the way you'd say them: `oak plank`, `stone bricks` and `minecraft:glass` are all fine. Blocks face their default way (stairs north, logs upright).
+- **Size:** up to 50,000 blocks per area. It places them one at a time at a player's pace, so big fills take a while.
+
+## PvP
+
+`/chimera pvp <player>` fights that player as you, until one of you dies or you say `/chimera pvp off`. Any movement key or K also stops it at once.
+
+- **Who it fights:** only the player you name. While it's working for you it also fights back against any player who hits it first, then carries on with the job. It never starts a fight itself, and never fights while you're playing yourself.
+- **How:** with the best weapon in your inventory, staying just inside reach and strafing, with timed critical hits. It only swings at players it can see, never through walls.
+- **Low health:** at 4 hearts it backs off out of reach and eats (golden apples first), then goes back in at 8 hearts. If they catch it, it fights them off. With nothing to eat, it backs out of the fight and says so.
+- **It's you fighting.** If it loses, you die and drop your inventory. Only fight friends who are up for it.
+
+Tested in simulation, not yet in a live game.
 
 ## Try it locally first (recommended)
 
@@ -252,7 +283,7 @@ Open an issue with these three things:
 
 ## Uninstall
 
-Delete `mods/chimera-body-0.8.0.jar` from your game folder. You can also delete the `config/chimera_body/` folder there, and the `schematics/` folder if you don't use Litematica.
+Delete `mods/chimera-body-0.9.0.jar` from your game folder. You can also delete the `config/chimera_body/` folder there, and the `schematics/` folder if you don't use Litematica.
 
 ## How it works
 

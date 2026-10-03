@@ -2,7 +2,8 @@ import type { Entity } from 'prismarine-entity'
 import { type ActionDispatcher, type BotBody, EYE_HEIGHT, type Lease, LeaseRevokedError, physicsFlags } from '../actuators/ActionDispatcher.ts'
 import type { Blackboard, CompletionReason } from '../brain/Blackboard.ts'
 import type { CombatPayload, ThreatPolicy } from '../brain/ModeDesignator.ts'
-import type { HostileThreat, MobProfile } from './ThreatAssessor.ts'
+import { UNSAFE_FOOD } from '../brain/ItemKnowledge.ts'
+import type { HostileThreat, MobProfile, V3 } from './ThreatAssessor.ts'
 import { type ApfParams, computeField, DEFAULT_APF, vectorToControls, type Vec2 } from './PotentialFields.ts'
 import { MELEE_REACH, type TimingManager } from './TimingManager.ts'
 import { bestWeapon, HURT_TICKS } from './Weapons.ts'
@@ -20,6 +21,8 @@ export interface CombatDeps {
   apf?: Partial<ApfParams>
   /** Run instead of fighting at or below this health (half-hearts). */
   fleeHealth?: number
+  /** Can the eyes see this point (an entity's feet, and its height)? No hitting a player through a wall. */
+  los?: (to: V3, height: number) => boolean
 }
 
 export type CombatResult = { done: false } | { done: true; reason: CompletionReason; detail?: Record<string, unknown> }
@@ -40,6 +43,24 @@ const RANGED_CHARGE = 6
 const PREY_CHASE_RADIUS = 24
 /** Hunted animals bolt when hit: stay close enough to keep them in reach. */
 const PREY: MobProfile = { prey: true, rMin: 1.2, rMax: 2.2 }
+/** Another player: just inside the 3-block reach, strafing, with crits. */
+const PLAYER: MobProfile = { player: true, rMin: 2.3, rMax: 2.8 }
+/** How far it follows a player: one it was told to duel, and one that only hit it. */
+const DUEL_CHASE_RADIUS = 32
+const DEFEND_CHASE_RADIUS = 16
+/** Fighting a player: back off to eat at this health (half-hearts), go back in at this one. */
+const RECOVER_AT = 8
+const RESUME_AT = 16
+/** Back in after this long even if not fully healed, as long as it is above RECOVER_AT. */
+const RECOVER_TICKS = 600
+/** Out of food at this health: give up the fight. */
+const GIVE_UP_AT = 4
+/** Backing off to eat, this far away is far enough: running on would only lose the other player. */
+const RECOVER_KEEP_AWAY = 10
+/** Caught while backing off, it fights until the other player is this far off (each hit knocks them back). */
+const CAUGHT_RELEASE = 5
+
+type Item = NonNullable<BotBody['heldItem']>
 
 /**
  * Micro-combat controller, ticked at 20 Hz by CombatMode.
@@ -76,6 +97,11 @@ export class CombatEngine {
   private lastTargetAt: { x: number; y: number; z: number } | null = null
   private armed = false
   private equipping = false
+  /** Fighting a player: ticks spent backing off to eat (0: fighting). */
+  private recovering = 0
+  private eating = false
+  /** Backing off, but the other player caught up: fighting them off. */
+  private caught = false
   private engagement = 0
   /** Measured descent for crit timing (see BodyState.fallTicks). */
   private lastY = Number.NaN
@@ -103,6 +129,9 @@ export class CombatEngine {
     this.lastHit = { id: -1, tick: -Infinity }
     this.armed = false
     this.equipping = false
+    this.recovering = 0
+    this.eating = false
+    this.caught = false
     this.lastTargetAt = null
     this.engagement++
     this.strafeSign = Math.random() < 0.5 ? 1 : -1
@@ -128,8 +157,8 @@ export class CombatEngine {
     const near = visible.filter((h) => h.distance <= this.d.policy.clearRadius)
     const incoming = bb.threats.projectiles
 
-    // hunting: the ordered animal stays the target while it lives, unless a hostile comes close
-    const prey = this.huntedAnimal(visible)
+    // hunting, or a fight with a player: the ordered target stays the target while it lives, unless a hostile comes close
+    const prey = this.orderedTarget(visible)
     let target = prey?.target ?? (this.targetId !== null ? this.entity(this.targetId) : null)
     const tThreat = prey?.threat ?? (this.targetId !== null ? visible.find((h) => h.id === this.targetId) : undefined)
     if (target && !prey && (!tThreat || tThreat.distance > RANGED_CHASE_RADIUS)) target = null
@@ -162,11 +191,22 @@ export class CombatEngine {
       if (swelling && threat.distance < BLAST_SAFE) this.blastRetreat = true
       else if (!swelling) this.blastRetreat = false
     } else this.blastRetreat = false
-    // a cow is no reason to run, whatever our health
-    const lowHealth = bot.health <= this.fleeHealth && !threat.profile.prey
-    const flee = lowHealth || !!threat.profile.flee || this.retreat > 0 || this.blastRetreat
+    // a cow is no reason to run, whatever our health; against a player it backs off to eat instead
+    const lowHealth = bot.health <= this.fleeHealth && !threat.profile.prey && !threat.profile.player
+    if (threat.profile.player) {
+      const gaveUp = this.recover(lease)
+      if (gaveUp) return gaveUp
+    }
+    const fleeing = lowHealth || !!threat.profile.flee || this.retreat > 0 || this.blastRetreat
+    // backing off to eat, but caught (cornered, or just outrun): turn and fight rather than take hits in the back
+    if (this.recovering === 0) this.caught = false
+    else if (!this.eating && !this.caught && this.reachDistance(target) <= MELEE_REACH) {
+      this.caught = true
+      this.armed = false // the food is in hand: the weapon first
+    } else if (this.reachDistance(target) > CAUGHT_RELEASE) this.caught = false
+    const flee = fleeing || (this.recovering > 0 && !this.caught)
     if (this.retreat > 0) this.retreat--
-    if (flee && !this.retreat && !this.blastRetreat) this.fled = true
+    if (fleeing && !this.retreat && !this.blastRetreat) this.fled = true
 
     // aim
     const tp = target.position
@@ -213,6 +253,8 @@ export class CombatEngine {
 
     const reach = this.reachDistance(target)
     const closing = !flee && keys.forward && (charging || field.distance > rMax + 1.5)
+    // backing off to eat: out of reach is enough, so stand and heal there
+    const resting = this.recovering > 0 && field.distance > RECOVER_KEEP_AWAY
     const body = {
       onGround: self.onGround,
       fallTicks: this.fallTicks,
@@ -223,11 +265,14 @@ export class CombatEngine {
       canJump: this.d.canJump(),
     }
     // no jump-crits on creepers (the jump's delay lets one inside its fuse range), archers or prey (it slows the chase)
-    const decision = flee || this.equipping ? 'wait' : timing.decide(body, reach, { crits: !threat.profile.explodes && !ranged && !threat.profile.prey })
-    dispatcher.setControls(lease, { ...keys, sprint: flee || closing, jump: flee && !!physicsFlags(bot).isCollidedHorizontally && self.onGround })
+    const decision = flee || this.equipping || this.eating ? 'wait' : timing.decide(body, reach, { crits: !threat.profile.explodes && !ranged && !threat.profile.prey })
+    const move = resting ? { forward: false, back: false, left: false, right: false } : keys
+    dispatcher.setControls(lease, { ...move, sprint: !resting && (flee || closing), jump: !resting && flee && !!physicsFlags(bot).isCollidedHorizontally && self.onGround })
 
     const hurt = target.id === this.lastHit.id && this.ticks - this.lastHit.tick < HURT_TICKS
-    if (decision === 'attack' && reach <= MELEE_REACH && !hurt) {
+    // a player is hit only in plain view (the server does not check, so it would be a cheat)
+    const inView = !threat.profile.player || (this.d.los?.(target.position, target.height ?? 1.8) ?? true)
+    if (decision === 'attack' && reach <= MELEE_REACH && !hurt && inView) {
       dispatcher.attack(lease, target)
       timing.onAttack()
       this.lastHit = { id: target.id, tick: this.ticks }
@@ -243,20 +288,81 @@ export class CombatEngine {
   }
 
   /**
-   * The animal this engagement was ordered to hunt, as a pseudo-threat, while
-   * it lives and is in range. A hostile within the engage radius takes
-   * priority: the hunt resumes once it is dealt with.
+   * The animal this engagement was ordered to hunt, or the player it duels or
+   * fights back against, as a pseudo-threat, while it lives and is in range.
+   * A hostile within the engage radius takes priority: the hunt or fight
+   * resumes once it is dealt with.
    */
-  private huntedAnimal(visible: HostileThreat[]): { target: Entity; threat: HostileThreat } | null {
-    if (this.cause !== 'ordered' || this.primaryId === null || this.primaryDead) return null
+  private orderedTarget(visible: HostileThreat[]): { target: Entity; threat: HostileThreat } | null {
+    const profile = this.cause === 'ordered' ? PREY : this.cause === 'duel' || this.cause === 'defend' ? PLAYER : null
+    if (!profile || this.primaryId === null || this.primaryDead) return null
     if (visible.some((h) => h.distance <= this.d.policy.engageRadius)) return null
     const e = this.entity(this.primaryId)
     if (!e) return null
     const s = this.d.bot.entity.position
     const distance = Math.hypot(e.position.x - s.x, e.position.y - s.y, e.position.z - s.z)
-    if (distance > PREY_CHASE_RADIUS) return null
+    const chase = profile === PREY ? PREY_CHASE_RADIUS : this.cause === 'duel' ? DUEL_CHASE_RADIUS : DEFEND_CHASE_RADIUS
+    if (distance > chase) return null
     this.targetId = e.id
-    return { target: e, threat: { id: e.id, name: e.name ?? 'animal', distance, position: e.position, los: true, profile: PREY } }
+    const name = (e as { username?: string }).username ?? e.name ?? 'animal'
+    return { target: e, threat: { id: e.id, name, distance, position: e.position, los: true, profile } }
+  }
+
+  /**
+   * Low on health against a player: back off and eat, and go back in once
+   * healed (or after a while, if no longer low). Out of food it gives up the
+   * fight (what it returns then).
+   */
+  private recover(lease: Lease): CombatResult | null {
+    const { bot, bb } = this.d
+    const food = this.bestFood()
+    if (this.recovering === 0) {
+      if (bot.health > RECOVER_AT) return null
+      if (!food) return this.giveUp(lease)
+      bb.info(`low on health (${bot.health}): backing off to eat`)
+    }
+    this.recovering++
+    if (bot.health >= RESUME_AT || (this.recovering > RECOVER_TICKS && bot.health > RECOVER_AT)) {
+      bb.info(`healed to ${bot.health}: back in`)
+      this.recovering = 0
+      this.armed = false // the food is in hand: draw the weapon again
+      return null
+    }
+    if (!food && !this.eating && bot.health <= GIVE_UP_AT) return this.giveUp(lease)
+    // golden apples can be eaten on a full stomach; anything else needs room
+    if (food && !this.eating && (bot.food < 20 || /golden_apple$/.test(food.name))) this.eat(lease, food)
+    return null
+  }
+
+  private giveUp(lease: Lease): CombatResult {
+    this.d.dispatcher.setControls(lease, { forward: false, back: false, left: false, right: false, sprint: false, jump: false })
+    return { done: true, reason: 'FLED', detail: { kills: this.kills, primaryId: this.primaryId, at: this.lastTargetAt, outOfFood: true } }
+  }
+
+  /** The best thing to eat mid-fight: golden apples first, then whatever fills most. */
+  private bestFood(): Item | null {
+    const foods = this.d.bot.registry.foodsByName ?? {}
+    const score = (n: string) => (n === 'enchanted_golden_apple' ? 100 : n === 'golden_apple' ? 50 : (foods[n]?.foodPoints ?? 0))
+    const edible = this.d.bot.inventory.items().filter((i) => foods[i.name] && !UNSAFE_FOOD.has(i.name))
+    return edible.sort((a, b) => score(b.name) - score(a.name))[0] ?? null
+  }
+
+  /** Eat while backing off (movement carries on; eating only slows it). */
+  private eat(lease: Lease, food: Item): void {
+    const { bot, bb, dispatcher } = this.d
+    const engagement = this.engagement
+    this.eating = true
+    ;(async () => {
+      await dispatcher.equip(lease, food)
+      lease.throwIfRevoked()
+      await bot.consume()
+    })()
+      .catch((err: unknown) => {
+        if (!(err instanceof LeaseRevokedError)) bb.warn(`could not eat ${food.name}: ${(err as Error).message}`)
+      })
+      .finally(() => {
+        if (engagement === this.engagement) this.eating = false
+      })
   }
 
   /** Switch to the best melee weapon carried, once per engagement; no swings until it is in hand. */

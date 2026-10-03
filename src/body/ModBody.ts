@@ -6,7 +6,7 @@ import { Vec3 } from 'vec3'
 import { type BotBody, EYE_HEIGHT } from '../actuators/ActionDispatcher.ts'
 import { hotbarMove } from '../actuators/Inventory.ts'
 import type { CellOptions, P3, PlaceOption } from '../build/Aim.ts'
-import type { BuildHands, SchematicFile, SchematicInfo, Selection } from '../build/BuildHands.ts'
+import type { BuildHands, FillSpec, SchematicFile, SchematicInfo, Selection } from '../build/BuildHands.ts'
 import { decodeSite, type Placement, Site } from '../build/Site.ts'
 import { BlockClassifier } from '../perception/BlockClassifier.ts'
 import { ModLink, type ModEvent } from './ModLink.ts'
@@ -16,7 +16,7 @@ import { StateMapper } from './StateMapper.ts'
 /** minecraft-data version the brain plans with: the newest it has (the client itself may be newer, e.g. 26.3). */
 export const DATA_VERSION = '26.1'
 /** Message format this brain speaks (the mod's Body.PROTOCOL). */
-export const MOD_PROTOCOL = 8
+export const MOD_PROTOCOL = 9
 
 type ControlState = 'forward' | 'back' | 'left' | 'right' | 'jump' | 'sprint' | 'sneak'
 type ClickMode = 'PICKUP' | 'QUICK_MOVE' | 'SWAP' | 'THROW' | 'PICKUP_ALL'
@@ -299,6 +299,8 @@ export class ModBody extends EventEmitter implements BuildHands {
     })
     l.on('near', (m: ModEvent) => this.onEntities(m.list as EntityReport[], false))
     l.on('order', (m: ModEvent) => this.emit('order', { from: String(m.from), text: String(m.text) }))
+    // the game says who hit the player (-1: nobody, a fall say)
+    l.on('hurt', (m: ModEvent) => this.emit('hurtBy', this.entities[Number(m.by)] ?? null))
     l.on('control', (m: ModEvent) => {
       this.enabled = !!m.on
       this.emit('control', { on: !!m.on, reason: String(m.reason ?? '') })
@@ -588,6 +590,13 @@ export class ModBody extends EventEmitter implements BuildHands {
 
   async clearArea(a: P3, b: P3): Promise<Site> {
     const r = await this.link.request('buildSite', { area: [a.x, a.y, a.z, b.x, b.y, b.z] }, 30_000)
+    this.site = new Site(decodeSite(r.site as Record<string, unknown>))
+    return this.site
+  }
+
+  async fillArea(a: P3, b: P3, spec: FillSpec): Promise<Site> {
+    const area = [a.x, a.y, a.z, b.x, b.y, b.z]
+    const r = await this.link.request('buildSite', { area, fill: spec.block, shape: spec.shape, ...(spec.replace ? { replace: spec.replace } : {}) }, 30_000)
     this.site = new Site(decodeSite(r.site as Record<string, unknown>))
     return this.site
   }

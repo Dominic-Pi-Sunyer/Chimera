@@ -197,6 +197,28 @@ describe('building in the sim', () => {
     expect(failures).toEqual([])
   }, 60_000)
 
+  it('fills a marked area from the inventory: replace, fill and walls', async () => {
+    const b = builder([['oak_planks', 64], ['cobblestone', 16], ['iron_shovel', 1]], (w) => w.set(13, 64, 7, 'dirt').set(15, 64, 9, 'dirt'))
+    await b.hands.markCorner(1, { x: 12, y: 64, z: 6 })
+    await b.hands.markCorner(2, { x: 16, y: 64, z: 10 })
+    expect(await b.agent.orc!.instruct('replace dirt with cobble stone')).toMatch(/^Replacing dirt with cobblestone: 5 × 1 × 5, 2 blocks to place\.\nI have 16\./)
+    await b.sim.runAsync(4000, () => b.agent.orc!.building === null)
+    expect([b.w.stateAt(13, 64, 7), b.w.stateAt(15, 64, 9)]).toEqual([b.w.state('cobblestone'), b.w.state('cobblestone')])
+    // the floor: planks everywhere else, the cobblestone (someone's, as far as it can tell) left alone
+    b.said.length = 0
+    expect(await b.agent.orc!.instruct('fill oak plank')).toMatch(/^Fill of oak planks: 5 × 1 × 5, 25 blocks to place\./)
+    await b.sim.runAsync(8000, () => b.agent.orc!.building === null)
+    expect(b.said.join('\n')).toMatch(/Finished fill of oak planks: 23 of 25 blocks in place\. Left alone: 2 cobblestone \(placed by someone, or next to lava\)\./)
+    for (let x = 12; x <= 16; x++) for (let z = 6; z <= 10; z++) expect(b.w.stateAt(x, 64, z)).not.toBe(0)
+    // walls one higher: the edge of the box only
+    await b.hands.markCorner(1, { x: 12, y: 65, z: 6 })
+    await b.hands.markCorner(2, { x: 14, y: 65, z: 8 })
+    expect(await b.agent.orc!.instruct('walls oak planks')).toMatch(/^Walls of oak planks: 3 × 1 × 3, 8 blocks to place\./)
+    await b.sim.runAsync(8000, () => b.agent.orc!.building === null)
+    expect(b.w.stateAt(13, 65, 7)).toBe(0)
+    for (const [x, z] of [[12, 6], [13, 6], [14, 6], [12, 7], [14, 7], [12, 8], [13, 8], [14, 8]]) expect(b.w.stateAt(x, 65, z), `${x},${z}`).toBe(b.w.state('oak_planks'))
+  }, 60_000)
+
   it("leaves someone's things alone unless told to clear all", async () => {
     const b = builder([['iron_pickaxe', 1], ['iron_shovel', 1], ['dirt', 16]], (w) => {
       w.fill(12, 64, 6, 14, 65, 8, 'dirt')

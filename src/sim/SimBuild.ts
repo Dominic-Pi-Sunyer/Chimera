@@ -1,7 +1,7 @@
 import { Vec3 } from 'vec3'
 import { EYE_HEIGHT } from '../actuators/ActionDispatcher.ts'
 import { type CellOptions, faceNormal, hitPoint, type P3, type PlaceOption, REACH } from '../build/Aim.ts'
-import type { BuildHands, SchematicInfo, Selection } from '../build/BuildHands.ts'
+import type { BuildHands, FillSpec, SchematicInfo, Selection } from '../build/BuildHands.ts'
 import { CellStatus, type PaletteEntry, PaletteFlag, type Placement, Site } from '../build/Site.ts'
 import { BlockClassifier } from '../perception/BlockClassifier.ts'
 import { hasLineOfSight } from '../perception/Raycast.ts'
@@ -48,7 +48,7 @@ export class SimBuildHands implements BuildHands {
   }
 
   /** Put a blueprint's ghost at `origin` (its lowest corner). */
-  show(bp: SimBlueprint, origin: [number, number, number], clearing = false): Site {
+  show(bp: SimBlueprint, origin: [number, number, number], clearing = false, format = 'sim'): Site {
     this.bp = bp
     this.clearing = clearing
     const palette: PaletteEntry[] = bp.palette.map((name, i) => {
@@ -62,7 +62,7 @@ export class SimBuildHands implements BuildHands {
     const n = bp.cells.length
     const status = new Uint8Array(n)
     this.site = new Site({
-      file: bp.file, format: 'sim', origin, size: bp.size, schemSize: bp.size, rotation: 0, mirror: false, gen: ++this.gen, clearing,
+      file: bp.file, format, origin, size: bp.size, schemSize: bp.size, rotation: 0, mirror: false, gen: ++this.gen, clearing,
       palette, cells: Uint16Array.from(bp.cells), status,
     })
     for (let i = 0; i < n; i++) status[i] = this.status(i)
@@ -116,6 +116,26 @@ export class SimBuildHands implements BuildHands {
     const lo: [number, number, number] = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.min(a.z, b.z)]
     const size: [number, number, number] = [Math.abs(a.x - b.x) + 1, Math.abs(a.y - b.y) + 1, Math.abs(a.z - b.z) + 1]
     return this.show({ file: 'clearing', size, palette: ['', 'air'], cells: Array(size[0] * size[1] * size[2]).fill(1) }, lo, true)
+  }
+  async fillArea(a: P3, b: P3, spec: FillSpec): Promise<Site> {
+    if (!this.world.data.blocksByName[spec.block]) throw new Error(`there is no block called ${spec.block}`)
+    const lo: [number, number, number] = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.min(a.z, b.z)]
+    const size: [number, number, number] = [Math.abs(a.x - b.x) + 1, Math.abs(a.y - b.y) + 1, Math.abs(a.z - b.z) + 1]
+    const [sx, sy, sz] = size
+    const cells: number[] = []
+    for (let y = 0; y < sy; y++)
+      for (let z = 0; z < sz; z++)
+        for (let x = 0; x < sx; x++) {
+          const side = x === 0 || z === 0 || x === sx - 1 || z === sz - 1
+          const shape = spec.shape
+          let on = shape === 'walls' ? side : shape === 'box' ? side || y === 0 || y === sy - 1 : shape === 'floor' ? y === 0 : shape === 'ceiling' ? y === sy - 1 : true
+          if (on && spec.replace) on = this.classifier.nameOf(this.world.stateAt(lo[0] + x, lo[1] + y, lo[2] + z)) === spec.replace
+          cells.push(on ? 1 : 0)
+        }
+    if (!cells.some(Boolean)) throw new Error(spec.replace ? `there is no ${spec.replace} in that area` : 'nothing to fill')
+    const name = spec.block.replace(/_/g, ' ')
+    const file = spec.replace ? `replacing ${spec.replace.replace(/_/g, ' ')} with ${name}` : `${spec.shape} of ${name}`
+    return this.show({ file, size, palette: ['', spec.block], cells }, lo, false, 'fill')
   }
 
   async placeOptions(cells: number[], gen: number): Promise<CellOptions[]> {

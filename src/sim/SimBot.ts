@@ -38,6 +38,10 @@ export interface SimMob {
   reload?: number
   /** Animals: ticks of panic left after being hit. */
   panic?: number
+  /** Other players: their name, whether they come at the bot, and how hard they hit. */
+  username?: string
+  aggressive?: boolean
+  damage?: number
   /** What the agent's PreyGuard reads. */
   named?: boolean
   leashed?: boolean
@@ -212,6 +216,17 @@ export class SimBot extends EventEmitter {
     return mob
   }
 
+  /** Players in sight, by name (what mineflayer and the mod body keep). */
+  players: Record<string, { username: string; entity?: SimMob }> = {}
+
+  /** Another player: one that walks up and fights (aggressive), or one that just stands about. */
+  spawnPlayer(username: string, x: number, y: number, z: number, opts: { aggressive?: boolean; damage?: number } = {}): SimMob {
+    const m = this.spawnMob('player', x, y, z, 20)
+    Object.assign(m, { type: 'player', username, aggressive: opts.aggressive ?? false, damage: opts.damage ?? 4, height: 1.8 })
+    this.players[username] = { username, entity: m }
+    return m
+  }
+
   spawnArrow(pos: { x: number; y: number; z: number }, vel: { x: number; y: number; z: number }): SimMob {
     const id = this.nextId++
     const a: SimMob = { id, name: 'arrow', type: 'projectile', position: new Vec3(pos.x, pos.y, pos.z), velocity: new Vec3(vel.x, vel.y, vel.z), height: 0.5, width: 0.5, health: 1, isValid: true, hurtTicks: 0, attackCooldown: 0 }
@@ -232,6 +247,7 @@ export class SimBot extends EventEmitter {
     else if (dy < 0) this.fallDistance -= dy
     void wasOnGround
     this.serverAttackTicker++
+    if (this.regen && this.food >= 18 && this.health > 0 && this.health < 20 && this.tickCount % 40 === 0) this.health = Math.min(20, this.health + 1)
     this.emit('physicsTick')
     this.tickMobs()
   }
@@ -259,6 +275,7 @@ export class SimBot extends EventEmitter {
   }
 
   private tickMobs(): void {
+    if (this.health <= 0) return // a dead body is left alone
     const me = this.entity.position
     for (const m of Object.values(this.entities) as SimMob[]) {
       if (!m.isValid) continue
@@ -279,8 +296,9 @@ export class SimBot extends EventEmitter {
       const dx = me.x - m.position.x
       const dz = me.z - m.position.z
       const d = Math.hypot(dx, dz)
-      // zombies chase at walking speed; skeletons hold their range; plus decaying knockback
+      // zombies chase at walking speed; skeletons hold their range; players walk up if they mean to fight; plus decaying knockback
       let speed = d > 0.9 ? 0.115 : 0
+      if (m.name === 'player') speed = m.aggressive && d > 2.4 ? 0.2 : 0
       if (m.name === 'creeper') speed = d > 1.2 ? CREEPER.speed : 0
       if (m.name === 'skeleton') speed = d < SKELETON.near ? -SKELETON.speed : d > SKELETON.far ? SKELETON.speed : 0
       let nx = m.position.x + (d > 0 ? (dx / d) * speed : 0) + m.velocity.x
@@ -302,10 +320,14 @@ export class SimBot extends EventEmitter {
         this.tickSkeleton(m)
         continue
       }
-      if (d < 1.6 && Math.abs(me.y - m.position.y) < 1.5 && m.attackCooldown === 0) {
-        this.health -= 3
-        this.damageTaken += 3
-        m.attackCooldown = 20
+      const player = m.name === 'player'
+      if (player && !m.aggressive) continue
+      if (d < (player ? 2.8 : 1.6) && Math.abs(me.y - m.position.y) < 1.5 && m.attackCooldown === 0) {
+        const dmg = player ? (m.damage ?? 4) : 3
+        this.health -= dmg
+        this.damageTaken += dmg
+        m.attackCooldown = player ? 12 : 20
+        this.emit('hurtBy', m)
         if (this.health <= 0) this.emit('death')
       }
     }
@@ -463,6 +485,7 @@ export class SimBot extends EventEmitter {
   private remove(m: SimMob, died: boolean): void {
     m.isValid = false
     delete this.entities[m.id]
+    if (m.username) delete this.players[m.username]
     if (died) this.emit('entityDead', m)
     this.emit('entityGone', m)
   }
@@ -599,6 +622,9 @@ export class SimBot extends EventEmitter {
       this.heldItem = null
     }
   }
+
+  /** Health comes back with a full food bar (off by default: most scenarios count damage). */
+  regen = false
 
   /** Ticks an item change takes. The mod body needs a few to swap one in from the main inventory. */
   equipTicks = 1

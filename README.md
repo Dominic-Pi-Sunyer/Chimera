@@ -153,6 +153,10 @@ It uses the game's own gizmo renderer and a HUD hook (`mod/.../Overlay.java`). T
 - **Sim scenarios:** a dirt-and-stone hill is dug out with the ground under it untouched; a chest and planks are left alone until `clear all`.
 - Not yet seen live.
 
+**Filling an area (mod body): sim-tested** (`tests/construction.test.ts`). `/chimera fill | walls | box | floor | ceiling <block>` and `/chimera replace <old> with <new>` work on the stick selection. The mod builds a one-block site over the selected cells (`fillSite` in `Body.java`), and the builder places it from the inventory, digging out natural ground and leaving anything someone built.
+
+**PvP (mod body): sim-tested** (`tests/pvp.test.ts`). `/chimera pvp <player>` duels a player you name. While it's working for you it also fights back against a player who hits it first: the mod passes on who hit it from the game's damage packet. Against players it keeps just inside reach, only swings with them in plain view, and at 4 hearts backs off to eat before going back in.
+
 ## Windows, macOS and Linux
 
 Both parts run on all three:
