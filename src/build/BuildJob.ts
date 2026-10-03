@@ -127,8 +127,15 @@ export class BuildJob {
     for (const f of d.failed ?? []) this.ctx.planner.failed(f.cell, f.reason, d.stand)
     if (e.reason === 'FAILED' && d.error && d.error !== 'interrupted') {
       this.ctx.bb.warn(`build: ${d.error}`)
-      // could not get there or work from there: the spot is no good for these cells
+      // could not get there or work from there: the spot is no good for these cells (and, clearing, these blocks)
       if (d.placed === 0) for (const c of d.cells ?? []) this.ctx.planner.failed(c, 'reach', d.stand)
+      const site = this.site
+      if (d.dug === 0 && site) {
+        for (const b of d.digs ?? []) {
+          const i = site.index(b.x, b.y, b.z)
+          if (i >= 0) this.ctx.planner.failed(i, 'reach', d.stand)
+        }
+      }
     }
   }
 

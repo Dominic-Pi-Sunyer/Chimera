@@ -34,12 +34,16 @@ export function countPlaceable(bot: Pick<BotBody, 'inventory'>, reserved: Reserv
   return n
 }
 
-/** Prefer the most plentiful junk block so planks are spent last; never one that is reserved. */
+/**
+ * Planks last; then a stack already in the hotbar (no swap with the tool in
+ * use); then the most plentiful. Never one that is reserved.
+ */
 export function pickPlaceable(bot: Pick<BotBody, 'inventory'>, reserved: Reserved = NONE): Item | null {
   const left = spare(bot, reserved)
+  const inBag = (i: Item) => Number(i.slot < HOTBAR_LO || i.slot > HOTBAR_HI)
   const items = placeableItems(bot)
     .filter((i) => (left.get(i.name) ?? 0) > 0)
-    .sort((a, b) => Number(a.name.endsWith('_planks')) - Number(b.name.endsWith('_planks')) || (left.get(b.name) ?? 0) - (left.get(a.name) ?? 0))
+    .sort((a, b) => Number(a.name.endsWith('_planks')) - Number(b.name.endsWith('_planks')) || inBag(a) - inBag(b) || (left.get(b.name) ?? 0) - (left.get(a.name) ?? 0))
   return items[0] ?? null
 }
 
@@ -59,6 +63,9 @@ export function inventorySummary(bot: Pick<BotBody, 'inventory'>): Record<string
 /** Main inventory and hotbar, in window slot numbers (the same for every body). */
 const MAIN_LO = 9
 const MAIN_HI = 44
+/** The hotbar: the item in hand is HOTBAR_LO + the selected hotbar index. */
+const HOTBAR_LO = 36
+const HOTBAR_HI = 44
 
 /**
  * What piles up while mining and is least worth carrying, least worth first.
@@ -120,4 +127,46 @@ export function junkToToss(bot: Pick<BotBody, 'inventory'>, reserved: Reserved =
     }
   }
   return out
+}
+
+/* ------------------------------ the hotbar ------------------------------ */
+
+/** Tools, weapons and armour: each copy wears differently, so one is never taken for another of the same name. */
+const TOOL = /(_pickaxe|_axe|_shovel|_hoe|_sword|_helmet|_chestplate|_leggings|_boots)$|^(shears|bow|crossbow|trident|mace|shield|flint_and_steel|fishing_rod|brush)$/
+
+/** How much a player would mind losing this from the hotbar: junk least, tools and weapons most. */
+function keepRank(name: string): number {
+  if (TOOL.test(name)) return 2
+  return (JUNK as readonly string[]).includes(name) ? 0 : 1
+}
+
+/** Hotbar indexes are 0-8; `swap` is the window slot the item comes from. */
+export type HotbarMove = { select: number } | { swap: number; into: number }
+
+/**
+ * How to get `item` into the hand, the way a player would. If the hotbar
+ * already has it, select that slot; for blocks, any stack of the same kind
+ * will do. Otherwise swap it in from the main inventory: into an empty
+ * hotbar slot, or else into the one the player would miss least. Never over
+ * the item in hand: that is the tool it is working with, and swapping the
+ * two back and forth made every pillar step slow. Null: not carried.
+ */
+export function hotbarMove(slots: ReadonlyArray<{ name: string } | null | undefined>, item: { name: string; slot?: number }, held: number): HotbarMove | null {
+  const inHotbar = (i: number) => i >= HOTBAR_LO && i <= HOTBAR_HI
+  const exact = item.slot !== undefined && slots[item.slot]?.name === item.name ? item.slot : -1
+  if (inHotbar(exact)) return { select: exact - HOTBAR_LO }
+  if (exact < 0 || !TOOL.test(item.name)) {
+    if (slots[HOTBAR_LO + held]?.name === item.name) return { select: held }
+    for (let i = HOTBAR_LO; i <= HOTBAR_HI; i++) if (slots[i]?.name === item.name) return { select: i - HOTBAR_LO }
+  }
+  let from = exact
+  if (from < 0) for (let i = MAIN_LO; i < HOTBAR_LO && from < 0; i++) if (slots[i]?.name === item.name) from = i
+  if (from < 0) return null
+  for (let h = 0; h <= 8; h++) if (!slots[HOTBAR_LO + h]) return { swap: from, into: h }
+  let into = -1
+  for (let h = 8; h >= 0; h--) {
+    if (h === held) continue
+    if (into < 0 || keepRank(slots[HOTBAR_LO + h]!.name) < keepRank(slots[HOTBAR_LO + into]!.name)) into = h
+  }
+  return { swap: from, into }
 }

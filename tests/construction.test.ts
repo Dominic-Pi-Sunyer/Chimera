@@ -181,6 +181,22 @@ describe('building in the sim', () => {
     for (let x = 12; x <= 16; x++) for (let z = 6; z <= 10; z++) expect(b.w.stateAt(x, 63, z)).not.toBe(0)
   }, 60_000)
 
+  it('pillars up to clear a tall tower even when changing items is slow, holding the block before each jump', async () => {
+    const b = builder([['iron_shovel', 1], ['dirt', 16]], (w) => w.fill(12, 64, 8, 12, 72, 8, 'dirt'))
+    b.sim.equipTicks = 6 // like swapping a block in from the main inventory on the mod body
+    const failures: string[] = []
+    b.agent.bb.bus.on('TASK_COMPLETE', (e) => {
+      if (e.mode === 'CONSTRUCTION' && e.reason === 'FAILED') failures.push(String(e.detail?.error))
+    })
+    await b.hands.markCorner(1, { x: 12, y: 64, z: 8 })
+    await b.hands.markCorner(2, { x: 12, y: 72, z: 8 })
+    await b.agent.orc!.instruct('clear')
+    await b.sim.runAsync(20000, () => b.agent.orc!.building === null)
+    expect(b.said.join('\n')).toMatch(/Cleared the area: dug out 9 blocks\./)
+    for (let y = 64; y <= 72; y++) expect(b.w.stateAt(12, y, 8), `y ${y}`).toBe(0)
+    expect(failures).toEqual([])
+  }, 60_000)
+
   it("leaves someone's things alone unless told to clear all", async () => {
     const b = builder([['iron_pickaxe', 1], ['iron_shovel', 1], ['dirt', 16]], (w) => {
       w.fill(12, 64, 6, 14, 65, 8, 'dirt')

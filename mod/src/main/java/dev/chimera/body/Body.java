@@ -83,7 +83,7 @@ public final class Body {
 
 	private static final int PORT = Integer.getInteger("chimera.port", 25599);
 	/** Bumped whenever a message changes shape; the brain refuses a mod it does not speak. */
-	private static final int PROTOCOL = 7;
+	private static final int PROTOCOL = 8;
 	private static final int TOGGLE_KEY = InputConstants.KEY_K;
 	private static final float MAX_YAW_STEP = 45f;
 	private static final float MAX_PITCH_STEP = 30f;
@@ -337,7 +337,7 @@ public final class Body {
 				replies.add(r);
 			});
 			case "buildSite" -> buildSite(mc, id, m);
-			case "select" -> {
+			case "selectArea" -> {
 				if (bool(m, "clear")) {
 					selA = null;
 					selB = null;

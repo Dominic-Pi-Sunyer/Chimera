@@ -4,6 +4,7 @@ import minecraftData from 'minecraft-data'
 import prismarineBlock, { type Block } from 'prismarine-block'
 import { Vec3 } from 'vec3'
 import { type BotBody, EYE_HEIGHT } from '../actuators/ActionDispatcher.ts'
+import { hotbarMove } from '../actuators/Inventory.ts'
 import type { CellOptions, P3, PlaceOption } from '../build/Aim.ts'
 import type { BuildHands, SchematicFile, SchematicInfo, Selection } from '../build/BuildHands.ts'
 import { decodeSite, type Placement, Site } from '../build/Site.ts'
@@ -15,7 +16,7 @@ import { StateMapper } from './StateMapper.ts'
 /** minecraft-data version the brain plans with: the newest it has (the client itself may be newer, e.g. 26.3). */
 export const DATA_VERSION = '26.1'
 /** Message format this brain speaks (the mod's Body.PROTOCOL). */
-export const MOD_PROTOCOL = 7
+export const MOD_PROTOCOL = 8
 
 type ControlState = 'forward' | 'back' | 'left' | 'right' | 'jump' | 'sprint' | 'sneak'
 type ClickMode = 'PICKUP' | 'QUICK_MOVE' | 'SWAP' | 'THROW' | 'PICKUP_ALL'
@@ -514,19 +515,15 @@ export class ModBody extends EventEmitter implements BuildHands {
   async equip(item: { name: string; slot?: number }, destination: string = 'hand'): Promise<void> {
     if (destination !== 'hand') throw new Error(`equip to ${destination} is not supported`)
     if (this.menu) await this.closeMenu()
-    const slots = this.inventory.slots
-    let from = item.slot !== undefined && slots[item.slot]?.name === item.name ? item.slot : slots.findIndex((s, i) => i >= INV.lo && s?.name === item.name)
-    if (from < 0) throw new Error(`no ${item.name} to equip`)
-    if (from >= 36 && from <= 44) {
-      if (from - 36 !== this.quickBarSlot) await this.select(from - 36)
+    const move = hotbarMove(this.inventory.slots, item, this.quickBarSlot)
+    if (!move) throw new Error(`no ${item.name} to equip`)
+    if ('select' in move) {
+      if (move.select !== this.quickBarSlot) await this.select(move.select)
       return
     }
-    const empty = slots.findIndex((s, i) => i >= 36 && i <= 44 && s === null)
-    const hotbar = empty >= 0 ? empty - 36 : this.quickBarSlot
-    await this.link.request('click', { container: 0, slot: from, button: hotbar, mode: 'SWAP' })
-    await this.select(hotbar)
-    from = 36 + hotbar
-    if (!(await this.waitFor(() => this.inventory.slots[from]?.name === item.name, 10))) throw new Error(`could not equip ${item.name}`)
+    await this.link.request('click', { container: 0, slot: move.swap, button: move.into, mode: 'SWAP' })
+    await this.select(move.into)
+    if (!(await this.waitFor(() => this.inventory.slots[36 + move.into]?.name === item.name, 10))) throw new Error(`could not equip ${item.name}`)
   }
 
   /** Throw a whole stack out of the inventory (the game's Ctrl+Q): it lands where the player faces, and cannot be picked up again for two seconds. */
@@ -582,11 +579,11 @@ export class ModBody extends EventEmitter implements BuildHands {
   }
 
   async markCorner(corner: 1 | 2, pos: P3): Promise<void> {
-    await this.link.request('select', { corner, pos: [pos.x, pos.y, pos.z] })
+    await this.link.request('selectArea', { corner, pos: [pos.x, pos.y, pos.z] })
   }
 
   async clearSelection(): Promise<void> {
-    await this.link.request('select', { clear: true })
+    await this.link.request('selectArea', { clear: true })
   }
 
   async clearArea(a: P3, b: P3): Promise<Site> {

@@ -9,12 +9,15 @@ export type MoveStatus = 'idle' | 'moving' | 'busy' | 'arrived' | 'stuck' | 'fai
 const STUCK_TICKS = 40
 /** Longest it may take to get centred for a pillar jump. */
 const CENTER_TICKS = 80
+/** Longest it may keep jumping without getting high enough to put a block under itself (a low ceiling). */
+const JUMP_TICKS = 60
 const PROGRESS_EPS = 0.05
+const NO_BLOCKS = 'no spare blocks to stand on (the rest are for the build)'
 
 type Phase =
   | { kind: 'walk' }
   | { kind: 'pillar-center'; ticks: number }
-  | { kind: 'pillar-jump'; startY: number }
+  | { kind: 'pillar-jump'; startY: number; ticks: number }
   | { kind: 'bridge-edge'; placed: number }
   | { kind: 'await' } // async place/equip in flight
 
@@ -166,6 +169,16 @@ export class MovementController {
         this.fault = 'could not get into position to pillar up'
         return 'failed'
       }
+      // hold the block before jumping: at the top of the jump there is no time to change items
+      const item = pickPlaceable(this.bot, this.reserved())
+      if (!item) {
+        this.fault = NO_BLOCKS
+        return 'failed'
+      }
+      if (this.bot.heldItem?.type !== item.type) {
+        this.runAsync(lease, () => this.dispatcher.equip(lease, item), { kind: 'pillar-center', ticks: this.phase.ticks })
+        return 'busy'
+      }
       // still coming down from the last jump: a new one starts from the ground
       if (!e.onGround) {
         this.dispatcher.setControl(lease, 'jump', false)
@@ -182,7 +195,7 @@ export class MovementController {
       }
       this.dispatcher.setControls(lease, { forward: false, sneak: false, sprint: false })
       this.dispatcher.look(lease, e.yaw, -Math.PI / 2)
-      this.phase = { kind: 'pillar-jump', startY: from.feetY }
+      this.phase = { kind: 'pillar-jump', startY: from.feetY, ticks: 0 }
       this.dispatcher.setControl(lease, 'jump', true)
       return 'busy'
     }
@@ -190,6 +203,11 @@ export class MovementController {
     if (this.phase.kind === 'pillar-jump') {
       const startY = this.phase.startY
       this.stall = 0
+      if (++this.phase.ticks > JUMP_TICKS) {
+        this.dispatcher.setControl(lease, 'jump', false)
+        this.fault = 'could not jump high enough to pillar up (no headroom)'
+        return 'failed'
+      }
       if (pos.y >= startY + 1.0) {
         this.dispatcher.setControl(lease, 'jump', false)
         const below = this.bot.blockAt(new Vec3(from.x, startY - 1, from.z))
@@ -245,7 +263,7 @@ export class MovementController {
 
   private async placeWithBlock(lease: Lease, reference: Parameters<BotBody['placeBlock']>[0], face: Vec3): Promise<void> {
     const item = pickPlaceable(this.bot, this.reserved())
-    if (!item) throw new Error('no spare blocks to stand on (the rest are for the build)')
+    if (!item) throw new Error(NO_BLOCKS)
     if (this.bot.heldItem?.type !== item.type) await this.dispatcher.equip(lease, item)
     await this.dispatcher.place(lease, reference, face)
   }

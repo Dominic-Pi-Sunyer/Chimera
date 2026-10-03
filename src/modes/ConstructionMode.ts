@@ -21,8 +21,9 @@ export interface ConstructionResult {
   placed: number
   dug: number
   failed: Array<{ cell: number; reason: string }>
-  /** Cells it set out to place. */
+  /** Cells it set out to place, and blocks to break. */
   cells: number[]
+  digs: P3[]
   error?: string
 }
 
@@ -91,8 +92,9 @@ export class ConstructionMode implements ModeHandler<ConstructionPayload> {
         this.ctx.movement.follow([])
         this.ctx.dispatcher.setControls(lease, { forward: false, back: false, left: false, right: false, jump: false, sprint: false, sneak: false })
       } else if (st === 'stuck' || st === 'failed') {
+        const why = this.ctx.movement.lastFault ?? st
         this.ctx.movement.follow([])
-        this.result = this.complete('FAILED', `could not get to the spot: ${this.ctx.movement.lastFault ?? st}`)
+        this.result = this.complete('FAILED', `could not get to the spot: ${why}`)
         return this.result
       }
       return { status: 'running' }
@@ -127,7 +129,7 @@ export class ConstructionMode implements ModeHandler<ConstructionPayload> {
 
   private complete(reason: 'BUILT' | 'FAILED', error?: string): ModeStatus {
     const w = this.payload!.work
-    const detail: ConstructionResult = { stand: w.stand, placed: this.placed, dug: this.dug, failed: this.failed, cells: w.places.map((p) => p.cell) }
+    const detail: ConstructionResult = { stand: w.stand, placed: this.placed, dug: this.dug, failed: this.failed, cells: w.places.map((p) => p.cell), digs: w.digs }
     if (error) detail.error = error
     this.next = []
     return { status: 'complete', reason, detail: detail as unknown as Record<string, unknown> }

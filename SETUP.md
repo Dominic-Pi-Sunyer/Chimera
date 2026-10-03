@@ -32,7 +32,7 @@ Then, in a terminal (PowerShell is fine on Windows):
    ```bash
    pnpm mod:install
    ```
-   This copies `chimera-body-0.7.0.jar` into the `mods` folder of your game folder (below).
+   This copies `chimera-body-0.8.0.jar` into the `mods` folder of your game folder (below).
 3. **Launch the Fabric profile once.** In the launcher, pick the **fabric-loader-…-26.3** installation and press Play. On first start the mod creates its key file at `config/chimera_body/token` in your game folder. To confirm it loaded, look for `[chimera] waiting for the brain on 127.0.0.1:25599` in `logs/latest.log`.
 
 Your game folder is where the launcher keeps the game:
@@ -251,7 +251,7 @@ Open an issue with these three things:
 
 ## Uninstall
 
-Delete `mods/chimera-body-0.7.0.jar` from your game folder. You can also delete the `config/chimera_body/` folder there, and the `schematics/` folder if you don't use Litematica.
+Delete `mods/chimera-body-0.8.0.jar` from your game folder. You can also delete the `config/chimera_body/` folder there, and the `schematics/` folder if you don't use Litematica.
 
 ## How it works
 

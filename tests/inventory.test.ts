@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { freeSlots, junkToToss, roomFor } from '../src/actuators/Inventory.ts'
+import { freeSlots, hotbarMove, junkToToss, pickPlaceable, roomFor } from '../src/actuators/Inventory.ts'
 import { Agent } from '../src/Agent.ts'
 import { Mode } from '../src/brain/Blackboard.ts'
 import { SimBot } from '../src/sim/SimBot.ts'
@@ -37,6 +37,52 @@ describe('what to drop when the inventory is full', () => {
     expect(roomFor(full, 'diamond')).toBe(false)
     const topUp = bag([...Array.from({ length: 35 }, (): [string, number] => ['cobblestone', 64]), ['diamond', 5]])
     expect(roomFor(topUp, 'diamond')).toBe(true)
+  })
+})
+
+describe('changing what is in hand', () => {
+  /** Window slots with this hotbar (36-44) and these main inventory stacks. */
+  const slots = (hotbar: string[], main: Record<number, string> = {}) => {
+    const s: Array<{ name: string } | null> = new Array(46).fill(null)
+    hotbar.forEach((name, i) => (s[36 + i] = name ? { name } : null))
+    for (const [i, name] of Object.entries(main)) s[Number(i)] = { name }
+    return s
+  }
+  const full = ['diamond_sword', 'iron_pickaxe', 'iron_shovel', 'bread', 'torch', 'oak_log', 'oak_planks', 'map', 'water_bucket']
+
+  it('selects a hotbar copy of a block instead of swapping one in from the bag', () => {
+    const s = slots(['iron_shovel', 'cobblestone'], { 12: 'cobblestone' })
+    expect(hotbarMove(s, { name: 'cobblestone', slot: 12 }, 0)).toEqual({ select: 1 })
+  })
+
+  it('never swaps out the tool in hand, and gives up the slot a player would miss least', () => {
+    // holding the shovel (index 2): dirt from the bag goes over the bucket, not the shovel
+    expect(hotbarMove(slots(full, { 20: 'dirt' }), { name: 'dirt', slot: 20 }, 2)).toEqual({ swap: 20, into: 8 })
+    // junk on the hotbar goes before anything else
+    const withJunk = full.map((n) => (n === 'map' ? 'gravel' : n))
+    expect(hotbarMove(slots(withJunk, { 20: 'dirt' }), { name: 'dirt', slot: 20 }, 2)).toEqual({ swap: 20, into: 7 })
+    // tools last, and never the one in hand
+    const tools = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'golden_axe', 'iron_axe', 'stone_axe', 'iron_hoe', 'shears', 'bow']
+    expect(hotbarMove(slots(tools, { 9: 'dirt' }), { name: 'dirt', slot: 9 }, 8)).toEqual({ swap: 9, into: 7 })
+  })
+
+  it('uses an empty hotbar slot first, takes tools by their exact copy, and knows when it has none', () => {
+    expect(hotbarMove(slots(['iron_shovel', '', 'bread'], { 20: 'dirt' }), { name: 'dirt', slot: 20 }, 0)).toEqual({ swap: 20, into: 1 })
+    // a second pickaxe in the bag is a different pickaxe (wear, enchantments): swapped in, not the hotbar one selected
+    expect(hotbarMove(slots(full, { 15: 'iron_pickaxe' }), { name: 'iron_pickaxe', slot: 15 }, 2)).toEqual({ swap: 15, into: 8 })
+    expect(hotbarMove(slots(full), { name: 'iron_pickaxe', slot: 37 }, 2)).toEqual({ select: 1 })
+    expect(hotbarMove(slots(full), { name: 'dirt' }, 2)).toBeNull()
+  })
+
+  it('pillars with blocks already in the hotbar, and planks only as a last resort', () => {
+    const b = bag([['cobblestone', 64], ['dirt', 64]])
+    const s = (b as { inventory: { slots: Array<{ name: string; count: number; slot: number } | null> } }).inventory.slots
+    s[40] = { name: 'cobblestone', count: 12, slot: 40, type: 99 } as never
+    expect(pickPlaceable(b)?.slot).toBe(40)
+    s[41] = { name: 'oak_planks', count: 64, slot: 41, type: 98 } as never
+    s[40] = null
+    // planks in the hotbar still lose to a block from the bag: planks are for crafting
+    expect(pickPlaceable(b)?.name).not.toMatch(/planks/)
   })
 })
 

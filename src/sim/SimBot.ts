@@ -589,8 +589,12 @@ export class SimBot extends EventEmitter {
     }
   }
 
+  /** Ticks an item change takes. The mod body needs a few to swap one in from the main inventory. */
+  equipTicks = 1
+
   async equip(item: SimItem): Promise<void> {
-    await this.nextTick()
+    const ticks = this.heldItem?.name === item.name ? 1 : this.equipTicks
+    for (let i = 0; i < ticks; i++) await this.nextTick()
     this.heldItem = item
   }
 
