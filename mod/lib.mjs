@@ -181,6 +181,13 @@ export function run(cmd, args, opts = {}) {
 }
 
 /**
+ * Every javac warning about our own code fails the build, but not "classfile":
+ * those are about other people's jars (the game and gson refer to annotation
+ * types that are not on the classpath), and JDK 25 prints one for each.
+ */
+export const LINT = 'all,-processing,-serial,-classfile'
+
+/**
  * Compile the mod against the installed game and pack the jar; returns its
  * path. 26.3 ships unobfuscated, so plain javac against the game jar is
  * enough (no Gradle or Loom).
@@ -194,7 +201,7 @@ export function buildMod({ install = false, quiet = false } = {}) {
   mkdirSync(classes, { recursive: true })
   const src = join(MOD_DIR, 'src', 'main', 'java')
   const sources = readdirSync(src, { recursive: true }).filter((f) => f.endsWith('.java')).sort().map((f) => join(src, f))
-  const options = ['--release', '25', '-proc:none', '-encoding', 'UTF-8', '-Xlint:all,-processing,-serial', '-Werror']
+  const options = ['--release', '25', '-proc:none', '-encoding', 'UTF-8', `-Xlint:${LINT}`, '-Werror']
   run(join(bin, `javac${EXE}`), [argfile(join(BUILD_DIR, 'javac.args'), [...options, '-cp', classpath().join(delimiter), '-d', classes, ...sources])])
   cpSync(join(MOD_DIR, 'src', 'main', 'resources'), classes, { recursive: true })
   // an older version left here would load beside the new one

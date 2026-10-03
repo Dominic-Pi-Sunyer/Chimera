@@ -3,7 +3,7 @@
 // (builds the mod first; uses the game jar the launcher installed)
 import { mkdirSync, rmSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
-import { argfile, BUILD_DIR, buildMod, classpath, EXE, jdkBin, MOD_DIR, run } from './lib.mjs'
+import { argfile, BUILD_DIR, buildMod, classpath, EXE, jdkBin, LINT, MOD_DIR, run } from './lib.mjs'
 
 try {
   // pnpm runs scripts from the project folder; file names are relative to where the command was typed
@@ -18,7 +18,7 @@ try {
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   const source = join(MOD_DIR, 'src', 'check', 'java', 'dev', 'chimera', 'body', 'SchematicCheck.java')
-  const options = ['--release', '25', '-proc:none', '-encoding', 'UTF-8', '-Xlint:all,-processing', '-Werror']
+  const options = ['--release', '25', '-proc:none', '-encoding', 'UTF-8', `-Xlint:${LINT}`, '-Werror']
   run(join(bin, `javac${EXE}`), [argfile(join(BUILD_DIR, 'check-javac.args'), [...options, '-cp', [...cp, classes].join(delimiter), '-d', out, source])])
   run(join(bin, `java${EXE}`), [argfile(join(BUILD_DIR, 'check-java.args'), ['-cp', [out, classes, ...cp].join(delimiter)]), 'dev.chimera.body.SchematicCheck', ...files])
 } catch (e) {

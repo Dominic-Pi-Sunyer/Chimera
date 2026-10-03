@@ -5,6 +5,7 @@ export declare const MOD_DIR: string
 export declare const BUILD_DIR: string
 export declare const MC_VERSION: string
 export declare const EXE: string
+export declare const LINT: string
 export declare function minecraftDir(env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string): string
 export declare function fabricProfile(mcDir?: string): string
 export declare function assetIndex(): string
