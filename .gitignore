@@ -1,0 +1,30 @@
+# dependencies and build output
+node_modules/
+dist/
+mod/build/
+coverage/
+
+# local secrets: copy .env.example to .env
+.env
+.env.*
+!.env.example
+
+# local game and server data (worlds, logs, server.properties with the RCON password)
+server-data/
+server-26/
+mod/run/
+logs/
+*.log
+*.pid
+crash-reports/
+screenshots/
+
+# never commit game jars (Mojang's code) or built mods
+*.jar
+
+# OS and editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

@@ -1,0 +1,44 @@
+{
+  "name": "minecraft-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Project Chimera: an autonomous Minecraft agent with a strategic brain, priority FSM, synthetic-LiDAR perception and a 20 Hz control loop. Drives a mineflayer bot or your own client through the Chimera Body Fabric mod.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "start:mod": "tsx src/index.ts --mod",
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "server:up": "docker compose up -d",
+    "server:down": "docker compose stop",
+    "server26": "tsx scripts/server-26.ts",
+    "server26:up": "tsx scripts/server-26.ts up",
+    "server26:down": "tsx scripts/server-26.ts down",
+    "check:connect": "tsx scripts/connect-check.ts",
+    "check:planner": "tsx scripts/planner-check.ts",
+    "check:schematic": "node mod/check-schematic.mjs",
+    "mod:build": "node mod/build.mjs",
+    "mod:install": "node mod/build.mjs --install",
+    "mod:dev": "node mod/run-dev.mjs"
+  },
+  "dependencies": {
+    "minecraft-data": "^3.117.0",
+    "mineflayer": "^4.39.0",
+    "prismarine-block": "^1.23.0",
+    "prismarine-entity": "^2.6.0",
+    "prismarine-physics": "^1.11.1",
+    "vec3": "^0.1.10",
+    "xxhash-addon": "^2.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.3",
+    "prismarine-nbt": "2.8.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
+  }
+}

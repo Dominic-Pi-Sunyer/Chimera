@@ -1,0 +1,30 @@
+# Local test server for Chimera. Every port is bound to 127.0.0.1 only: the
+# server runs in offline mode (no Mojang auth), which is safe solely because
+# nothing outside this machine can reach it. Do not change the bindings to
+# 0.0.0.0 on a shared network.
+services:
+  minecraft:
+    image: itzg/minecraft-server:latest
+    container_name: chimera-mc
+    ports:
+      - "127.0.0.1:25565:25565"
+      - "127.0.0.1:25575:25575" # RCON, for test setup (scripts/rcon.ts)
+    environment:
+      EULA: "${MC_EULA:-FALSE}" # set MC_EULA=TRUE in .env once you accept https://aka.ms/MinecraftEULA
+      TYPE: VANILLA
+      VERSION: "1.21.4"
+      ONLINE_MODE: "FALSE"
+      DIFFICULTY: "${MC_DIFFICULTY:-peaceful}"
+      MODE: survival
+      LEVEL_SEED: "${MC_SEED:-chimera}"
+      SPAWN_PROTECTION: "0" # otherwise a non-op bot cannot break blocks near spawn
+      VIEW_DISTANCE: "8"
+      SIMULATION_DISTANCE: "6"
+      ENABLE_RCON: "true"
+      RCON_PASSWORD: "${RCON_PASSWORD:?set RCON_PASSWORD in .env}"
+      ENABLE_QUERY: "false"
+      MEMORY: "2G"
+      MOTD: "Chimera test server (localhost only)"
+    volumes:
+      - ./server-data:/data
+    restart: "no"

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "chimera_body",
+  "version": "0.7.0",
+  "name": "Chimera Body",
+  "description": "Lets the Chimera agent (a separate local process) drive your own player: it streams nearby blocks, inventory and position to 127.0.0.1 and takes key presses, looks, digging, placing and inventory clicks back. Press a movement key or K to take control back.",
+  "authors": ["Chimera"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.chimera.body.ChimeraClient"]
+  },
+  "mixins": ["chimera_body.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "minecraft": "26.3.x",
+    "java": ">=25"
+  }
+}

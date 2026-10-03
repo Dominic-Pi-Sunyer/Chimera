@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.chimera.body.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "BlockItemInvoker",
+    "ClientChunkCacheMixin",
+    "ClientPacketListenerMixin",
+    "HudMixin",
+    "LevelChunkMixin",
+    "MinecraftMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

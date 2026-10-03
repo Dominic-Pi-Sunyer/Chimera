@@ -1,0 +1,12 @@
+# LF everywhere, so a Windows checkout builds and runs the same as macOS/Linux
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+*.jar binary
+*.png binary
+*.litematic binary
+*.schem binary
+*.schematic binary
+*.nbt binary
