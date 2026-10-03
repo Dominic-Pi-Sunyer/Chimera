@@ -2,7 +2,7 @@ import type { Lease } from '../actuators/ActionDispatcher.ts'
 import type { AgentContext } from '../AgentContext.ts'
 import { Mode } from '../brain/Blackboard.ts'
 import type { ModeHandler, ModeStatus } from '../brain/ModeDesignator.ts'
-import type { PathStep, Plan2D } from '../navigation/ElevationAStar2D.ts'
+import type { Goal2D, PathStep, Plan2D } from '../navigation/ElevationAStar2D.ts'
 import type { PathHit } from '../perception/SpatialHasher.ts'
 
 export interface WayfindingPayload {
@@ -10,6 +10,11 @@ export interface WayfindingPayload {
   z: number
   /** Done when horizontally within this distance of (x, z). Default 0.75. */
   arriveRadius?: number
+  /**
+   * Arrive with the feet at this height, give or take one: the ground next to
+   * a tree trunk, never the top of its canopy.
+   */
+  y?: number
   label?: string
 }
 
@@ -58,7 +63,7 @@ export class WayfindingMode implements ModeHandler<WayfindingPayload> {
     const { bot, hasher, movement, bb } = this.ctx
     const pos = bot.entity.position
     const radius = this.payload.arriveRadius ?? 0.75
-    if (Math.hypot(this.payload.x - pos.x, this.payload.z - pos.z) <= radius && bot.entity.onGround) {
+    if (Math.hypot(this.payload.x - pos.x, this.payload.z - pos.z) <= radius && bot.entity.onGround && this.atLevel()) {
       return this.done('ARRIVED')
     }
 
@@ -77,9 +82,9 @@ export class WayfindingMode implements ModeHandler<WayfindingPayload> {
         if (this.plan?.endsOnPerimeter && this.targetBeyondWindow && !this.plan.partial) {
           return this.done('CHUNK_EDGE_REACHED', { x: Math.floor(pos.x), z: Math.floor(pos.z) })
         }
-        if (Math.hypot(this.payload.x - pos.x, this.payload.z - pos.z) <= radius + 0.5) return this.done('ARRIVED')
-        if (this.plan?.partial) return this.done('UNREACHABLE', { closest: { x: Math.floor(pos.x), z: Math.floor(pos.z) } })
-        this.replan('arrived short')
+        if (Math.hypot(this.payload.x - pos.x, this.payload.z - pos.z) <= radius + 0.5 && this.atLevel()) return this.done('ARRIVED')
+        // as close as that map allowed: look again from here (the ground under a canopy only shows from below)
+        this.replan(this.plan?.partial ? 'got as close as I could see' : 'arrived short')
         break
       case 'stuck':
       case 'failed':
@@ -107,6 +112,12 @@ export class WayfindingMode implements ModeHandler<WayfindingPayload> {
     this.ctx.bb.path = null
   }
 
+  /** At the height the payload asks for (any height when it asks for none). */
+  private atLevel(): boolean {
+    const y = this.payload.y
+    return y === undefined || Math.abs(Math.floor(this.ctx.bot.entity.position.y + 1e-3) - y) <= 1
+  }
+
   private done(reason: 'ARRIVED' | 'CHUNK_EDGE_REACHED' | 'UNREACHABLE', detail?: Record<string, unknown>): ModeStatus {
     this.pending = { status: 'complete', reason, detail: { target: { x: this.payload.x, z: this.payload.z }, ...detail } }
     return this.pending
@@ -123,9 +134,13 @@ export class WayfindingMode implements ModeHandler<WayfindingPayload> {
     const start = map.cellOfWorld(pos.x, pos.z)
     const goalCell = map.cellOfWorld(this.payload.x, this.payload.z)
     this.targetBeyondWindow = goalCell < 0
-    const plan = astar.plan(map, start, { kind: 'toward', x: this.payload.x, z: this.payload.z }, { blocks: this.ctx.blocks() })
+    const { x, z, y } = this.payload
+    const goal: Goal2D = y !== undefined && goalCell >= 0 ? { kind: 'around', x, z, y, radius: this.payload.arriveRadius ?? 0.75 } : { kind: 'toward', x, z }
+    const plan = astar.plan(map, start, goal, { blocks: this.ctx.blocks() })
     if (!plan.ok || plan.steps.length === 0) {
-      this.done('UNREACHABLE', { why, expanded: plan.expanded })
+      const there = Math.hypot(x - pos.x, z - pos.z) <= (this.payload.arriveRadius ?? 0.75) + 0.5 && this.atLevel()
+      if (there) this.done('ARRIVED')
+      else this.done('UNREACHABLE', { why, expanded: plan.expanded, closest: { x: Math.floor(pos.x), z: Math.floor(pos.z) } })
       return
     }
     bb.info(`wayfinding plan (${why}): ${plan.steps.length} steps, cost ${plan.cost.toFixed(1)}, ${plan.blocksUsed} blocks, ${plan.micros.toFixed(0)}us${plan.partial ? ' [partial]' : ''}`)

@@ -1,6 +1,6 @@
 import { EconomicCostEvaluator, MoveBuffer, MoveKind } from './EconomicCostEvaluator.ts'
 import { MinHeap } from './MinHeap.ts'
-import type { SurfaceMap } from '../perception/SyntheticLidar.ts'
+import { CellFlag, type SurfaceMap } from '../perception/SyntheticLidar.ts'
 
 export type Goal2D =
   /** Reach exactly this cell. */
@@ -12,9 +12,19 @@ export type Goal2D =
    * target, and A* picks the cheapest exit.
    */
   | { kind: 'toward'; x: number; z: number }
+  /**
+   * Stand within `radius` of a world (x, z) inside the window, with the feet
+   * at y (give or take one): the ground next to a tree trunk rather than its
+   * canopy, which is the only "surface" its own column has. Unreachable, the
+   * path goes to the closest reachable cell at that height.
+   */
+  | { kind: 'around'; x: number; z: number; y: number; radius: number }
 
 /** A perimeter exit must be at least this much closer to an out-of-window target than the start. */
 export const MIN_EXIT_PROGRESS = 1
+
+const F_LETHAL = CellFlag.LETHAL
+const F_UNLOADED = CellFlag.UNLOADED
 
 export interface PathStep {
   cell: number
@@ -87,10 +97,13 @@ export class ElevationAStar2D {
     const ev = this.evaluator
     ev.prepare(map, inventory)
 
-    // resolve the goal into (target cell | perimeter exits) + heuristic
+    // resolve the goal into (target cell | cells around a spot | perimeter exits) + heuristic
     let goalCell = -1
     let tx = 0
     let tz = 0
+    /** 'around' goals: 1 = a goal cell, 2 = at the right height (a fallback for a partial path). */
+    let around: Uint8Array | null = null
+    let reach = 0
     if (goal.kind === 'cell') {
       goalCell = goal.cell
       tx = map.cx(goal.cell)
@@ -98,17 +111,30 @@ export class ElevationAStar2D {
     } else {
       tx = goal.x - map.originX - 0.5
       tz = goal.z - map.originZ - 0.5
-      // inside the window the target cell is the goal even if it is not standable (a tree trunk,
-      // a block in a wall): partial search then returns the closest reachable cell
-      goalCell = map.cellOfWorld(goal.x, goal.z)
+      if (goal.kind === 'around') {
+        around = new Uint8Array(cells)
+        reach = goal.radius
+        for (let c = 0; c < cells; c++) {
+          if (!map.hasSurface(c) || map.flags[c] & (F_LETHAL | F_UNLOADED) || Math.abs(map.surfaceY[c] - goal.y) > 1) continue
+          around[c] = Math.hypot(map.cx(c) - tx, map.cz(c) - tz) <= goal.radius ? 1 : 2
+        }
+      } else {
+        // inside the window the target cell is the goal even if it is not standable (a tree trunk,
+        // a block in a wall): partial search then returns the closest reachable cell
+        goalCell = map.cellOfWorld(goal.x, goal.z)
+      }
     }
-    const exitMode = goalCell < 0
-    const h = (cell: number): number => {
+    const exitMode = !around && goalCell < 0
+    const dist = (cell: number): number => {
       const dx = Math.abs(map.cx(cell) - tx)
       const dz = Math.abs(map.cz(cell) - tz)
       // octile (admissible: min walk cost 1, diagonal sqrt2); straight-line in exit mode
       return exitMode ? Math.sqrt(dx * dx + dz * dz) : Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz)
     }
+    // around a spot: every goal cell is within `reach` of it, and octile overstates a straight line by under 10%
+    const h = around ? (cell: number) => Math.max(0, dist(cell) - reach * 1.1) : dist
+    const isGoal = (cell: number) => (around ? around[cell] === 1 : !exitMode && cell === goalCell)
+    const fallback = (cell: number) => !around || around[cell] !== 0
 
     const heap = this.heap
     heap.clear()
@@ -124,7 +150,7 @@ export class ElevationAStar2D {
     const minExitH = h(start) - MIN_EXIT_PROGRESS
     let expanded = 0
     let bestState = startState
-    let bestH = h(start)
+    let bestH = fallback(start) ? dist(start) : Infinity
     let found = -1
 
     while (heap.size > 0) {
@@ -140,13 +166,13 @@ export class ElevationAStar2D {
       const used = s - cell * layers
       const gs = g[s]
 
-      if (!exitMode && cell === goalCell) {
+      if (isGoal(cell)) {
         found = s
         break
       }
       const hc = h(cell)
-      if (hc < bestH) {
-        bestH = hc
+      if (fallback(cell) && dist(cell) < bestH) {
+        bestH = dist(cell)
         bestState = s
       }
       if (exitMode && map.isPerimeter(cell) && hc <= minExitH) {

@@ -495,6 +495,9 @@ export class Orchestrator {
     }
     if (goal.failures % ADVISE_AFTER_FAILURES === 0 && this.planner.advise && !this.advising) {
       this.advising = true
+      // nothing runs until the answer comes (agy takes up to half a minute): say so, or it looks switched off
+      this.say(`I keep failing to get ${goal.item.replace(/_/g, ' ')} (${why}). Thinking about what to try instead...`)
+      this.bb.objectiveDetail = 'thinking about what to try instead'
       this.planner
         .advise(goal, why, this.context())
         .then((a) => {
@@ -546,7 +549,7 @@ export class Orchestrator {
       }
       return {
         mode: Mode.WAYFINDING,
-        payload: { x: base.x + 0.5, z: base.z + 0.5, arriveRadius: 1.8, label: 'tree' } satisfies WayfindingPayload,
+        payload: { x: base.x + 0.5, z: base.z + 0.5, y: base.y, arriveRadius: 1.8, label: 'tree' } satisfies WayfindingPayload,
         cause: `walk to tree at ${fmt(base)}`,
         target: { ...target, walk: true },
       }
