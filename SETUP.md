@@ -182,6 +182,7 @@ A private 26.3 test server ships with the project. It's peaceful, bound to `127.
   - By default it only finds blocks touching air, water or plants, which is what you could see yourself.
   - When no ore is in sight, it strip-mines at the depth where that ore is most common (diamonds at y = −58). It breaks off as soon as the tunnel uncovers one.
   - `ORE_VISION=full` lets it see ores through stone. That's x-ray, so only use it with your friends' OK.
+- **What it won't dig through.** On the way to something it never breaks chests, furnaces, beds, doors, signs, hedges (leaves a player placed), ice or infested stone; it digs around them. To reach a tree walled in by leaves, it cuts through the natural ones.
 - **Combat.** It fights back only while it's working for you, never while you're playing yourself. Tested in simulation, not yet in a live game:
   - Zombies and skeletons: it charges archers rather than trading shots.
   - Creepers: it hits from just outside their fuse range, and backs well off if one starts to hiss.

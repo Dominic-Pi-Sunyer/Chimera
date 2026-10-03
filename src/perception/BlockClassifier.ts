@@ -19,8 +19,8 @@ export const enum BlockClass {
   CLIMBABLE = 1 << 9,
   /**
    * Never dug on the way to something: someone's things (chests, furnaces,
-   * beds, doors, signs...) and blocks that are traps to break (ice turns into
-   * water, infested stone lets out a silverfish).
+   * beds, doors, signs, a hedge: leaves a player placed) and blocks that are
+   * traps to break (ice turns into water, infested stone lets out a silverfish).
    */
   PROTECTED = 1 << 10,
 }
@@ -67,8 +67,11 @@ export class BlockClassifier {
     for (const b of data.blocksArray) {
       this.names[b.id] = b.name
       const cls = classify(b.name, b.boundingBox, b.hardness)
-      for (let s = b.minStateId ?? b.id; s <= (b.maxStateId ?? b.id); s++) {
-        this.classes[s] = cls
+      // leaves a player placed keep the "persistent" flag (natural ones decay)
+      const persistent = b.name.endsWith('_leaves') ? property(b, 'persistent') : null
+      const min = b.minStateId ?? b.id
+      for (let s = min; s <= (b.maxStateId ?? b.id); s++) {
+        this.classes[s] = persistent && Math.floor((s - min) / persistent.stride) % persistent.values === 0 ? cls | BlockClass.PROTECTED : cls
         this.blockIdOfState[s] = b.id
       }
     }
@@ -97,6 +100,20 @@ export class BlockClassifier {
     if (state < 0) return 'unloaded'
     return this.names[this.blockIdOfState[state]] ?? 'unknown'
   }
+}
+
+/**
+ * Where a property sits in a block's state ids: minecraft-data packs them in
+ * declaration order, the last one fastest, and booleans list true first.
+ */
+function property(b: { states?: Array<{ name: string; num_values: number }> }, name: string): { stride: number; values: number } | null {
+  const states = b.states ?? []
+  let stride = 1
+  for (let i = states.length - 1; i >= 0; i--) {
+    if (states[i].name === name) return { stride, values: states[i].num_values }
+    stride *= states[i].num_values
+  }
+  return null
 }
 
 function classify(name: string, bbox: string, hardness: number | null): number {

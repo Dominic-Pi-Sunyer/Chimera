@@ -53,6 +53,16 @@ export class GridWorld implements VoxelSource {
     return this
   }
 
+  /** Every non-air voxel in the columns within `radius` of (x, z), horizontally: block search for the sim. */
+  *voxelsNear(x: number, z: number, radius: number): Generator<{ x: number; y: number; z: number; state: number }> {
+    for (const [k, col] of this.columns) {
+      const cx = Math.floor(k / 0x200000) - 0x100000
+      const cz = (k % 0x200000) - 0x100000
+      if (Math.abs(cx - x) > radius || Math.abs(cz - z) > radius) continue
+      for (let i = 0; i < col.length; i++) if (col[i] !== 0) yield { x: cx, y: i + this.minY, z: cz, state: col[i] }
+    }
+  }
+
   fill(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, name: string): this {
     for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++)
       for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++)

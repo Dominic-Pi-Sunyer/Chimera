@@ -15,6 +15,11 @@ export interface ExcavationPayload {
   y: number
   z: number
   label?: string
+  /**
+   * Dig a way to stand next to the block instead of mining it: for a tree
+   * whose leaves are in the way of walking up to its trunk.
+   */
+  approach?: boolean
 }
 
 /** Replans after real failures (dig failed, stuck, out of reach) before giving up. */
@@ -92,7 +97,7 @@ export class ExcavationMode implements ModeHandler<ExcavationPayload> {
 
     if (this.phase === 'collect') return this.collect(lease)
     const targetBlock = bot.blockAt(new Vec3(t.x, t.y, t.z))
-    if (targetBlock && targetBlock.boundingBox === 'empty' && !/lava|water/.test(targetBlock.name)) {
+    if (!t.approach && targetBlock && targetBlock.boundingBox === 'empty' && !/lava|water/.test(targetBlock.name)) {
       this.phase = 'collect'
       this.collectTicks = 0
       return this.collect(lease)
@@ -100,6 +105,7 @@ export class ExcavationMode implements ModeHandler<ExcavationPayload> {
     const plan = this.plan!
     if (this.si >= plan.steps.length) {
       if (plan.exit) this.nextWindow()
+      else if (t.approach) return this.complete('ARRIVED', { windows: this.windows })
       else this.replan('plan used up before the target broke', true)
       return this.pending ?? { status: 'running' }
     }
@@ -227,7 +233,7 @@ export class ExcavationMode implements ModeHandler<ExcavationPayload> {
     return { status: 'running' }
   }
 
-  private complete(reason: 'TARGET_MINED' | 'UNREACHABLE', detail?: Record<string, unknown>): ModeStatus {
+  private complete(reason: 'TARGET_MINED' | 'ARRIVED' | 'UNREACHABLE', detail?: Record<string, unknown>): ModeStatus {
     this.pending = { status: 'complete', reason, detail: { target: this.payload, ...detail } }
     return this.pending
   }
@@ -264,6 +270,8 @@ export class ExcavationMode implements ModeHandler<ExcavationPayload> {
       this.complete('UNREACHABLE', { why: `${why}; no route in window`, expanded: plan.expanded })
       return
     }
+    // approaching: every move but the last, which would mine the target itself
+    if (this.payload.approach && !plan.exit) plan.steps.pop()
     bb.info(`excavation plan (${why}): ${plan.steps.length} moves, ${plan.ticks.toFixed(0)} ticks, ${plan.micros.toFixed(0)}us${plan.exit ? ' [window exit]' : ''}`)
     this.plan = plan
     this.si = 0

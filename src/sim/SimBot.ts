@@ -426,6 +426,12 @@ export class SimBot extends EventEmitter {
 
   /** Vanilla pickup: the player's box grown by 1 sideways and 0.5 up and down, once the pickup delay has passed. */
   private tickItem(m: SimMob): void {
+    // items fall until they rest on something solid (a felled trunk's logs drop down its column)
+    const x = Math.floor(m.position.x)
+    const z = Math.floor(m.position.z)
+    let rest = Math.floor(m.position.y + 1e-3)
+    while (rest > this.world.minY && !this.collides(x, rest - 1, z)) rest--
+    if (m.position.y > rest + 1e-3) m.position.y = Math.max(rest, m.position.y - 0.5)
     if ((m.pickupDelay ?? 0) > 0) {
       m.pickupDelay!--
       return
@@ -440,6 +446,11 @@ export class SimBot extends EventEmitter {
       if (taken < m.item!.count) m.item!.count -= taken
       else this.remove(m, false)
     }
+  }
+
+  private collides(x: number, y: number, z: number): boolean {
+    const st = this.world.stateAt(x, y, z)
+    return st > 0 && this.Block.fromStateId(st, 0).boundingBox === 'block'
   }
 
   spawnItem(name: string, count: number, at: Vec3): SimMob {
@@ -629,11 +640,30 @@ export class SimBot extends EventEmitter {
   recipesFor(): never[] {
     return []
   }
-  findBlock(): null {
-    return null
+  /** Block search (findBlock / findBlocks). Off by default: most scenarios hand the agent its target. */
+  blockSearch = false
+  private readonly typeOfState = new Map<number, number>()
+
+  findBlocks(opts: { matching: number | number[]; maxDistance?: number; count?: number; point?: Vec3 }): Vec3[] {
+    if (!this.blockSearch) return []
+    const at = opts.point ?? this.entity.position
+    const max = opts.maxDistance ?? 16
+    const ids = new Set([opts.matching].flat())
+    const found: Array<{ p: Vec3; d: number }> = []
+    for (const v of this.world.voxelsNear(Math.floor(at.x), Math.floor(at.z), max)) {
+      let type = this.typeOfState.get(v.state)
+      if (type === undefined) this.typeOfState.set(v.state, (type = this.Block.fromStateId(v.state, 0).type))
+      if (!ids.has(type)) continue
+      const p = new Vec3(v.x, v.y, v.z)
+      const d = p.offset(0.5, 0.5, 0.5).distanceTo(at)
+      if (d <= max) found.push({ p, d })
+    }
+    return found.sort((a, b) => a.d - b.d).slice(0, opts.count ?? 1).map((f) => f.p)
   }
-  findBlocks(): never[] {
-    return []
+
+  findBlock(opts: { matching: number | number[]; maxDistance?: number; point?: Vec3 }): Block | null {
+    const p = this.findBlocks({ ...opts, count: 1 })[0]
+    return p ? this.blockAt(p) : null
   }
 
   /** Typed view for the agent. */

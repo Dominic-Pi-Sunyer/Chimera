@@ -535,11 +535,20 @@ export class Orchestrator {
     const target = { x: base.x, y: base.y, z: base.z }
     const horiz = Math.hypot(base.x + 0.5 - pos.x, base.z + 0.5 - pos.z)
     if (horiz > 2.2 || Math.abs(base.y - Math.floor(pos.y + 1e-3)) > 1) {
+      // walking could not get there (leaves, a bush or another tree in the way): dig a way through instead
+      if (this.walkFailed.has(key(base.x, base.y, base.z))) {
+        return {
+          mode: Mode.EXCAVATION,
+          payload: { ...target, label: 'tree', approach: true } satisfies ExcavationPayload,
+          cause: `dig a way to the tree at ${fmt(base)}`,
+          target,
+        }
+      }
       return {
         mode: Mode.WAYFINDING,
         payload: { x: base.x + 0.5, z: base.z + 0.5, arriveRadius: 1.8, label: 'tree' } satisfies WayfindingPayload,
         cause: `walk to tree at ${fmt(base)}`,
-        target,
+        target: { ...target, walk: true },
       }
     }
     return {

@@ -229,6 +229,18 @@ describe('ExcavationAStar3D', () => {
     }
   })
 
+  it('cuts through natural leaves, but goes around a hedge someone planted', () => {
+    const leaves = new GridWorld(VERSION).data.blocksByName.oak_leaves
+    // the default state is natural; minStateId + 1 is distance 1, persistent, not waterlogged
+    for (const [state, natural] of [[leaves.defaultState, true], [leaves.minStateId + 1, false]] as const) {
+      const w = stoneWorld()
+      w.setState(10, 60, 8, state).setState(10, 61, 8, state)
+      const broken = plan(w, { x: 12, y: 60, z: 8 }).steps.flatMap((s) => s.breaks)
+      if (natural) expect(broken).toContainEqual({ x: 10, y: 60, z: 8 })
+      else expect(broken).not.toContainEqual({ x: 10, y: 60, z: 8 })
+    }
+  })
+
   it('still digs a protected block when it is the target', () => {
     const w = stoneWorld()
     w.set(12, 60, 8, 'ice')
