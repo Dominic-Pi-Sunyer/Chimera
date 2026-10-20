@@ -1,7 +1,13 @@
 {
-  "name": "minecraft-agent",
+  "name": "chimera",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "author": "Dominic-Pi-Sunyer <149727367+Dominic-Pi-Sunyer@users.noreply.github.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dominic-Pi-Sunyer/Chimera.git"
+  },
   "description": "Project Chimera: an autonomous Minecraft agent with a strategic brain, priority FSM, synthetic-LiDAR perception and a 20 Hz control loop. Drives a mineflayer bot or your own client through the Chimera Body Fabric mod.",
   "type": "module",
   "engines": {

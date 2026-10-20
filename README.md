@@ -74,7 +74,7 @@ pnpm test
 ```
 
 ```bash
-pnpm check:planner "go mine me 15 diamonds and make a cheatplate and helmet"
+pnpm check:planner "go mine me 15 diamonds and make a chestplate and helmet"
 ```
 
 ```bash

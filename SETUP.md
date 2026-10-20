@@ -104,7 +104,7 @@ In the world it draws what it's planning. Everything is drawn on top of terrain,
    - `.schematic` (old MCEdit and WorldEdit files)
    - `.nbt` (structure blocks)
 
-   Files from older Minecraft versions are upgraded automatically. A small `test_hut.litematic` is in there to try.
+   Files from older Minecraft versions are upgraded automatically. To create a small `test_hut.litematic` to try, run `pnpm exec tsx scripts/make-schematics.ts "<your game folder>/schematics"`.
 2. **`/chimera build list`** shows what's in the folder.
 3. **`/chimera build test_hut`** puts a ghost of it in front of you and lists the materials. Any unique part of a file name works.
    - **The ghost:** a cyan box around the build, with translucent blocks in each block's own colour. Anything in the way is outlined in red.

@@ -652,7 +652,7 @@ public final class Body {
 				chat(mc, "Or fill it: /chimera fill <block> | walls <block> | box <block> | floor <block> | replace <old> with <new>.");
 				chat(mc, "/chimera pvp <player> duels them; /chimera pvp off stops.");
 				chat(mc, "/chimera status | stop | pause | resume | overlay.  Moving or pressing K also pauses it.");
-				chat(mc, link != null && link.connected() ? "Brain: connected." : "Brain: not running (start it with pnpm start:mod in the minebot folder).");
+				chat(mc, link != null && link.connected() ? "Brain: connected." : "Brain: not running (start it with pnpm start:mod in the project folder).");
 			}
 			case "pause" -> setEnabled(mc, false, "/chimera pause");
 			case "overlay", "overlay on", "overlay off" -> {
@@ -662,7 +662,7 @@ public final class Body {
 			case "resume" -> setEnabled(mc, true, "/chimera resume");
 			default -> {
 				if (link == null || !link.connected()) {
-					chat(mc, "The brain isn't running. Start it with pnpm start:mod in the minebot folder.");
+					chat(mc, "The brain isn't running. Start it with pnpm start:mod in the project folder.");
 					return true;
 				}
 				// looking at things (status, the build ghost and its materials) does not take the controls back
